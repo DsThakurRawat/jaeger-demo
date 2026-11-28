@@ -554,6 +554,12 @@ testPinnedChartRendersReviewedApplicationShape() {
   assertContains "$rendered" "image: 'docker.io/library/postgres:18.4@sha256:"
   count=$(printf '%s\n' "$rendered" | grep -E 'image: .*busybox' | grep -c -v '@sha256:' || true)
   assertEquals "every busybox init container should be pinned by digest" 0 "$count"
+  # A digest needs no pull on every start. Left unset, the API server keeps whatever
+  # default an earlier image gave the live object, which the live drift report flags.
+  count=$(printf '%s\n' "$rendered" | grep -c -E 'image: .*busybox' || true)
+  assertEquals "seven init containers should use the pinned busybox" 7 "$count"
+  count=$(printf '%s\n' "$rendered" | grep -A1 -E 'image: .*busybox' | grep -c -E '^ +imagePullPolicy: IfNotPresent$' || true)
+  assertEquals "every busybox init container should set IfNotPresent" 7 "$count"
 
   # product-catalog emits no traces without the chart's SDK configuration file.
   assertContains "$rendered" "value: /otel-config.yml"
@@ -616,8 +622,11 @@ testPinnedChartRendersCheckoutMemoryHeadroom() {
   gomemlimit=$(printf '%s\n' "$checkout" | grep -A1 -- '- name: GOMEMLIMIT$' | tail -1)
   assertContains "$gomemlimit" "48MiB"
 
-  resources=$(printf '%s\n' "$checkout" | grep -A2 '^[[:space:]]*resources:$')
-  assertContains "$resources" "memory: 64Mi"
+  resources=$(printf '%s\n' "$checkout" | grep -A4 '^[[:space:]]*resources:$')
+  assertContains "$resources" "limits:"
+  assertContains "$resources" "requests:"
+  # The request equals the limit; neither may be left to a manual kubectl set.
+  assertEquals "checkout should request and limit 64Mi" 2 "$(printf '%s\n' "$resources" | grep -c 'memory: 64Mi$')"
 }
 
 testPinnedChartRendersHeadlessLoadGeneratorWithoutFlagdUi() {
@@ -689,6 +698,21 @@ testPinnedChartRendersHeadlessLoadGeneratorWithoutFlagdUi() {
   assertContains "$flagd_deploy" "kind: Deployment"
   assertContains "$flagd_deploy" "name: init-config"
   assertContains "$flagd_deploy" "name: config-rw"
+
+  # Issue #160: flagd is Ready only once its file source has synced. The probe
+  # reads flagd's management port, which the chart's command leaves at 8014, and
+  # no other workload's pod template gains a probe from this values file.
+  local readiness
+  readiness=$(printf '%s\n' "$flagd_deploy" | grep -A7 '^[[:space:]]*readinessProbe:$')
+  assertContains "$readiness" "path: /readyz"
+  assertContains "$readiness" "port: 8014"
+  assertContains "$readiness" "periodSeconds: 10"
+  assertContains "$readiness" "timeoutSeconds: 3"
+  assertContains "$readiness" "failureThreshold: 3"
+  assertNotContains "$flagd_deploy" "management-port"
+  assertNotContains "$flagd_deploy" "livenessProbe"
+  assertEquals "only flagd should render a readiness probe" 1 \
+    "$(printf '%s\n' "$rendered" | grep -c '^[[:space:]]*readinessProbe:$')"
 
   flagd_service=$(printf '%s\n' "$rendered" | awk '
     /^---$/ { if (svc && named) printf "%s", doc; doc = ""; svc = 0; named = 0; next }

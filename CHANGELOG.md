@@ -20,6 +20,93 @@ Jaeger and HotROD product changes are recorded in the
 [core changelog](https://github.com/jaegertracing/jaeger/blob/main/CHANGELOG.md).
 Earlier hosted-demo history is in core up to the extraction cutoff below.
 
+## 2026-11-27
+
+### Changed
+
+- The [Helmfile adoption](docs/cutover.md#helmfile-adoption) runbook reads for the
+  adopted demo: its recovery, rollback, repair and de-adoption steps are the
+  operating procedures, `digest` is the committed image mode, a later adoption
+  first returns `helmfile/images.yaml` to `live` and the Jaeger and HotROD
+  workloads to plain tags in separate reviewed changes, and the read-only checks that
+  later steps refer to say what holds after adoption
+  ([#172](https://github.com/jaegertracing/jaeger-demo/pull/172),
+  refs [#74](https://github.com/jaegertracing/jaeger-demo/issues/74)).
+
+### Fixed
+
+- The 30-minute smoke check no longer passes while HotROD dispatches hang. Every
+  run of the public health check now completes one HotROD dispatch on its stack,
+  which must name a driver; on the OCI stack the kubelet's probe spans and the
+  HotROD page alone used to satisfy the routine check. The OTel stack's HotROD,
+  checked only by its page before, gets the same request, also in the Helmfile
+  engine's OTel checks. An OTel attempt of the smoke check is limited to 165
+  seconds and the job to 22 minutes
+  ([#173](https://github.com/jaegertracing/jaeger-demo/pull/173),
+  fixes [#171](https://github.com/jaegertracing/jaeger-demo/issues/171)).
+- The README's deployment section describes what a scheduled run selects on each
+  engine and that `DEMO_DEPLOY_ENGINE` or the manual `engine` input picks it. It
+  no longer presents the Helmfile engine as future work, and the diagram drops
+  the dashed outline that marked it
+  ([#175](https://github.com/jaegertracing/jaeger-demo/pull/175),
+  fixes [#174](https://github.com/jaegertracing/jaeger-demo/issues/174)).
+
+## 2026-11-26
+
+### Changed
+
+- The Helmfile engine's verification no longer accepts traffic and SPM evidence
+  from before the run's changes. Each stack needs a server span without an error
+  and an SPM bucket with positive calls and finite latency that are newer than
+  the start of that stack's checks, so a run fails when the application stops
+  completing requests after a change, or when every request since has failed. The
+  OCI stack's check also completes one HotROD dispatch, which its probes cannot
+  stand in for. A healthy run takes three to four minutes longer per stack, and
+  `deploy-record.json` records the time as `evidenceSince`, also when the checks
+  fail. `stack_health.py --since <time>` applies the same bound by hand; the
+  smoke check is unchanged
+  ([#170](https://github.com/jaegertracing/jaeger-demo/pull/170),
+  refs [#160](https://github.com/jaegertracing/jaeger-demo/issues/160)).
+- The scripts engine (`scripts/demo/deploy.py`) refuses to run while Helm holds a
+  `demo-resources` companion release in any of the four release namespaces. It
+  reads the releases before its first write and names each namespace that holds
+  one, so a manual dispatch that leaves `engine` at its default, or a scheduled
+  run on the scripts, can no longer re-apply objects the Helmfile engine owns.
+  De-adoption removes the release records and re-enables the scripts. The
+  `operations` CI job rehearses the refusal and the run after de-adoption on kind
+  ([#169](https://github.com/jaegertracing/jaeger-demo/pull/169),
+  fixes [#158](https://github.com/jaegertracing/jaeger-demo/issues/158)).
+- `docs/MIGRATION.md` records the first digest-mode apply of the Helmfile engine
+  and the switch of the daily schedule to that engine
+  ([#163](https://github.com/jaegertracing/jaeger-demo/pull/163),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
+- `docs/MIGRATION.md` records the first scheduled run through the Helmfile
+  engine ([#165](https://github.com/jaegertracing/jaeger-demo/pull/165),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
+- The daily component updates in `docs/releases.md` say which engine a scheduled
+  run takes and describe the Helmfile engine's selection, order, checks and record
+  beside the scripts engine's. A first scheduled Helmfile run is accepted on its
+  deployment record and all ten releases, and `docs/cutover.md` marks the
+  fingerprint selection review as scripts-only
+  ([#168](https://github.com/jaegertracing/jaeger-demo/pull/168),
+  fixes [#164](https://github.com/jaegertracing/jaeger-demo/issues/164)).
+
+### Fixed
+
+- `otel-demo/flagd` has a readiness probe on `/readyz` of flagd's management
+  port, where the chart sets none. A new `flagd` Pod that starts without reading
+  its flag file is no longer Ready: it stays out of the Service, the previous Pod
+  keeps serving, and the `otel-demo` upgrade fails at Helm's wait instead of
+  passing. The next OTel demo upgrade restarts `flagd` once, and no other workload
+  ([#170](https://github.com/jaegertracing/jaeger-demo/pull/170),
+  refs [#160](https://github.com/jaegertracing/jaeger-demo/issues/160)).
+- The Helmfile runbook rehearsal in the `operations` CI job waits for the trace
+  generators' old Pods to finish terminating before it plans the de-adoption.
+  A plan read while one was terminating went stale and failed the job. The wait
+  has its own unit tests
+  ([#167](https://github.com/jaegertracing/jaeger-demo/pull/167),
+  fixes [#166](https://github.com/jaegertracing/jaeger-demo/issues/166)).
+
 ## 2026-11-25
 
 ### Added
@@ -91,6 +178,22 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
   ([#152](https://github.com/jaegertracing/jaeger-demo/pull/152),
   fixes [#142](https://github.com/jaegertracing/jaeger-demo/issues/142))
 
+- An operator runbook for Helmfile adoption, recovery, rollback and de-adoption
+  ([Helmfile adoption](docs/cutover.md#helmfile-adoption)), whose commands run as
+  the manual deployer identity through `scripts/demo/deployer_kubeconfig.py`. The
+  `operations` CI job runs its marked commands verbatim on a second kind cluster,
+  and `scripts/demo/runbook_blocks_test.py` keeps them in step with that rehearsal.
+  ([#156](https://github.com/jaegertracing/jaeger-demo/pull/156),
+  refs [#74](https://github.com/jaegertracing/jaeger-demo/issues/74))
+
+- A `prometheus-operator-validated` reason code for the live drift report. The
+  monitoring chart's PrometheusRule mutating webhook adds that annotation, set to
+  `"true"`, to every rule it admits, so without the code every PrometheusRule is
+  reported as unexplained. Any other value, or the annotation on another kind,
+  stays unexplained
+  ([#155](https://github.com/jaegertracing/jaeger-demo/pull/155),
+  refs [#70](https://github.com/jaegertracing/jaeger-demo/issues/70)).
+
 ### Changed
 
 - The **Rendered resource changes** job now renders the head from the chart archives
@@ -139,7 +242,60 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
   behind. ([#151](https://github.com/jaegertracing/jaeger-demo/pull/151),
   fixes [#149](https://github.com/jaegertracing/jaeger-demo/issues/149))
 
+- The ownership planning, patch and de-adoption commands in
+  `docs/cutover.md` and `docs/helmfile-companions.md` use the deployer kubeconfig
+  (`$KUBECONFIG` and `$CONTEXT`) instead of the retired read-only plan identity and
+  separate apply identity, and de-adoption deletes the companion's release records
+  one by one by name, because the deployer role cannot delete a collection of
+  Secrets. Both "Under revision" notes are gone.
+  ([#156](https://github.com/jaegertracing/jaeger-demo/pull/156),
+  refs [#74](https://github.com/jaegertracing/jaeger-demo/issues/74))
+
+- The OTel demo's busybox init containers set `imagePullPolicy: IfNotPresent`, and
+  `checkout` requests its 64Mi memory limit, so the render states both instead of
+  leaving them to the API server default and to a manual change. An OTel demo
+  upgrade restarts each of these Deployments whose init container ran with
+  another pull policy
+  ([#155](https://github.com/jaegertracing/jaeger-demo/pull/155),
+  refs [#70](https://github.com/jaegertracing/jaeger-demo/issues/70)).
+
+- `docs/MIGRATION.md` records the OTel demo upgrade that applied the drift fixes
+  and the second live drift report, which found every rendered object explained
+  as the administrator and as the deployer identity
+  ([#157](https://github.com/jaegertracing/jaeger-demo/pull/157),
+  fixes [#70](https://github.com/jaegertracing/jaeger-demo/issues/70)).
+
+- `docs/MIGRATION.md` records the first Helmfile adoption steps: the paused
+  schedule, the read-only baseline, and the adoption of all four namespaces'
+  supplemental objects into `demo-resources` releases, the adoption apply and a
+  second no-op apply, plus the OTel shop outage
+  that a restarted `flagd` caused and its fix
+  ([#161](https://github.com/jaegertracing/jaeger-demo/pull/161),
+  refs [#74](https://github.com/jaegertracing/jaeger-demo/issues/74)).
+
+- `helmfile/images.yaml` selects `mode: digest`: the Helmfile engine resolves the
+  upstream Jaeger and HotROD snapshots, pins them as `tag@sha256` and validates them
+  before any step holds the OCI API key. A scheduled run refuses `live` mode, so this
+  comes before the engine switch. The first apply in this mode rolls the Jaeger and
+  HotROD Deployments of both stacks once
+  ([#162](https://github.com/jaegertracing/jaeger-demo/pull/162),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
+
 ### Fixed
+
+- `scripts/demo/deployer_kubeconfig.py` accepts the `kind: ""` that
+  `oci ce cluster create-kubeconfig` writes, as kubectl does. It refused the OKE
+  administrator kubeconfig as "Not a kubeconfig", so the adoption runbook stopped
+  at its first Cloud Shell step
+  ([#159](https://github.com/jaegertracing/jaeger-demo/pull/159),
+  refs [#74](https://github.com/jaegertracing/jaeger-demo/issues/74)).
+
+- The live drift report instructions install PyYAML into a virtual environment.
+  The render's helper scripts do not inherit `PYTHONPATH`, so in Cloud Shell the
+  report failed with only `ValueError`. They also no longer say that the render
+  waits for [#146](https://github.com/jaegertracing/jaeger-demo/pull/146)
+  ([#155](https://github.com/jaegertracing/jaeger-demo/pull/155),
+  refs [#70](https://github.com/jaegertracing/jaeger-demo/issues/70)).
 
 - The chart archive list in `ops/rbac/chart-objects.json` still named the
   OpenSearch 3.7.0 archives. `chart_objects.py --write` now copies it from
@@ -147,6 +303,13 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
   a chart bump updates it with the rest of the inventory.
   ([#152](https://github.com/jaegertracing/jaeger-demo/pull/152),
   refs [#142](https://github.com/jaegertracing/jaeger-demo/issues/142))
+
+- `docs/releases.md` said that the next Helmfile run syncs a failed release. In
+  `live` image mode the next apply is refused instead, because its read-only diff
+  reports a release that is not `deployed` as changed; the text now says so and
+  links the runbook's recovery steps.
+  ([#156](https://github.com/jaegertracing/jaeger-demo/pull/156),
+  refs [#74](https://github.com/jaegertracing/jaeger-demo/issues/74))
 
 ## 2026-11-24
 

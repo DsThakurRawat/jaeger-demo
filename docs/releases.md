@@ -18,8 +18,10 @@ Manual deployments use a reviewed GitHub environment. The
 and reconciler in its own environment, `demo-scheduled`, behind the
 `DEMO_SCHEDULE_ENABLED` switch. The same job can run the
 [Helmfile engine](#helmfile-engine) instead of the scripts. It is off by default:
-production runs the scripts until manual Helmfile adoption is verified
-([Helmfile conversion](https://github.com/jaegertracing/jaeger-demo/issues/1)). The
+scheduled runs take the scripts until `DEMO_DEPLOY_ENGINE` is `helmfile`, and once a
+companion release is installed the scripts refuse to run
+([the engine switch](#the-engine-switch),
+[Helmfile conversion](https://github.com/jaegertracing/jaeger-demo/issues/1)). The
 generated bundle and read-only `plan` operation of the earlier design are retired
 ([migration plan](MIGRATION.md#execution-contract)).
 
@@ -33,7 +35,7 @@ The current workflow supports these inputs:
 | `jaeger_image_tag` | Explicit Jaeger snapshot tag |
 | `hotrod_image_tag` | Explicit HotROD snapshot tag |
 | `image_tag` | Shared fallback when an independent tag is omitted |
-| `engine` | `scripts` (default) or `helmfile` |
+| `engine` | `scripts` (default) or `helmfile`. `scripts` is refused while a `demo-resources` companion release is installed ([the engine switch](#the-engine-switch)) |
 | `helmfile_operation` | Helmfile only: `apply` (default) or `install-companion` |
 | `companion_namespace` | Helmfile `install-companion` only: `default`, `jaeger`, `opensearch` or `otel-demo`; otherwise `none` |
 
@@ -149,7 +151,11 @@ payloads.
    remains failed even if unrelated components succeed.
 5. Verify fresh trace write/read, current generated traffic, UI and public routes,
    finite SPM calls and latency under load, Grafana, TLS and the configured analytics
-   behavior on both demos. Compare namespace/release names, Service addresses and
+   behavior on both demos. The traffic and SPM evidence must be newer than the
+   change: a span or a bucket from before it says nothing about it. The Helmfile engine binds
+   its checks to the change itself; after a change made another way, pass its time,
+   as in `python3 scripts/demo/stack_health.py --stack otel --since 2026-11-25T16:37:00Z`.
+   Compare namespace/release names, Service addresses and
    PVC bindings against the pre-run record.
 6. Record the result. Diagnose failures before retrying or rolling back; do not
    promote an unverified result to last-known-good state.
@@ -157,15 +163,43 @@ payloads.
 ## Daily component updates
 
 The scheduled run is the `deploy` job of `ci-deploy-demo.yml` on `main`, in the
-`demo-scheduled` environment. It resolves upstream Jaeger and HotROD snapshot tags
-independently and runs `scripts/demo/deploy.py`, as a manual run does. Both Jaeger
-releases refresh daily. Renovate proposes chart, image and
-dependency changes for maintainer review, with a seven-day release-age policy
-and manual merges. The next daily reconciliation uses the reviewed configuration
-on main. Unchanged storage, monitoring and sample-application inputs retain their
-current releases. Each successful component records its fingerprint by
-merge-patching only its own key in `default/jaeger-demo-deployment-revisions`; a
-first manual install creates the ConfigMap.
+`demo-scheduled` environment. [The engine switch](#the-engine-switch) decides what
+that job runs: `scripts/demo/deploy.py` unless the repository variable
+`DEMO_DEPLOY_ENGINE` is `helmfile`, and the [Helmfile engine](#helmfile-engine)
+while it is. Read the variable before you read a scheduled run, because the two
+engines select, verify and record differently:
+
+```bash
+gh variable get DEMO_DEPLOY_ENGINE --repo jaegertracing/jaeger-demo
+```
+
+Under either engine the run resolves the Jaeger and HotROD snapshot images from
+upstream `main` when it starts and uses the reviewed configuration on main.
+Renovate proposes chart, image and dependency changes for maintainer review, with
+a seven-day release-age policy and manual merges, and the next daily run applies
+what was merged. Unchanged storage, monitoring and sample-application inputs retain
+their current releases.
+
+Generated trace history is disposable. No workflow or script takes or restores a
+backup, and no deployment waits for one. Manual and scheduled OpenSearch upgrades
+preserve the existing PVC and create no snapshot, restored volume or test Pod. If
+the stored format becomes unusable, historical traces are lost. After an
+explicitly approved repair, new traffic repopulates the demo. See
+[OpenSearch storage maintenance](#opensearch-storage-maintenance).
+
+A chart version and its application version can differ: a chart-only release
+repackages the same OpenSearch or Dashboards version. Manual and scheduled runs
+require each release to be `deployed` at its chart pin and read the
+application version with `helm get metadata`, which uses the Helm release
+Secret reads the upgrade already needs.
+
+### With the scripts engine
+
+The run calls `scripts/demo/deploy.py`, as a manual `engine=scripts` run does, and
+resolves the Jaeger and HotROD snapshot tags independently. Both Jaeger releases
+refresh daily. Each successful component records its fingerprint by merge-patching
+only its own key in `default/jaeger-demo-deployment-revisions`; a first manual
+install creates the ConfigMap.
 
 | Component | Helm releases | Daily action and checks |
 | --- | --- | --- |
@@ -187,19 +221,6 @@ that adds, removes or renames an object is applied like any other once the
 deployer role covers it. See
 [When a change alters a release's objects](#when-a-change-alters-a-releases-objects).
 
-Generated trace history is disposable. No workflow or script takes or restores a
-backup, and no deployment waits for one. Manual and scheduled OpenSearch upgrades
-preserve the existing PVC and create no snapshot, restored volume or test Pod. If
-the stored format becomes unusable, historical traces are lost. After an
-explicitly approved repair, new traffic repopulates the demo. See
-[OpenSearch storage maintenance](#opensearch-storage-maintenance).
-
-A chart version and its application version can differ: a chart-only release
-repackages the same OpenSearch or Dashboards version. Manual and scheduled runs
-require each release to be `deployed` at its chart pin and read the
-application version with `helm get metadata`, which uses the Helm release
-Secret reads the upgrade already needs.
-
 Once the schedule is enabled, a merged change to the OpenSearch and Dashboards
 charts is applied in place by the next scheduled run, on the existing PVC and
 without a backup. The run compares the data PVC and its bound volume before and
@@ -215,12 +236,97 @@ updates may succeed in the same run. A failed component keeps its preceding
 fingerprint. Inspect each component outcome and its live Helm history before a
 retry, especially when OpenSearch upgraded before Dashboards failed.
 
-Before activation, review the selection read-only with the schedule disabled.
-After activation, use the first actual scheduled run to accept the deployment.
-Record its run URL, reconcile the six releases and five component fingerprints,
-and verify fresh traces, public health, TLS and storage bindings. The scheduled
-failure notification includes the run ID in `#jaeger-operations`.
+### With the Helmfile engine
+
+A scheduled Helmfile run is an `apply` in `digest` mode. It refuses `live` mode and
+installs no release ([images](#images)). An operator sees four differences from the
+scripts:
+
+- **Selection.** No fingerprint selects components. Every run applies all ten
+  releases, the six application releases of the table above and the four
+  `demo-resources` companions, each alone, and `helm diff` decides which ones
+  change. A `deployed` release with an empty diff keeps its revision. A `failed`
+  release is synced even when its diff is empty. A release in any other state
+  stops the run before a write.
+- **Order.** The OCI releases and the OCI checks finish before any OTel release is
+  touched, and OTel never starts when OCI fails.
+- **Checks.** Each stack is verified even when nothing changed, after its trace
+  generator was restarted. The three OTel Certificates must be present and Ready,
+  which the scripts only log, and each Jaeger and HotROD workload must run the
+  image the run validated. The traffic and SPM evidence of each stack must be
+  newer than the start of its checks, which adds three to four minutes per stack
+  ([what a Helmfile run does](#what-a-helmfile-run-does), step 5).
+- **Record.** Every reconcile, also a refused or failed one, and every image gate
+  rejection writes `deploy-record.json`, and the job uploads it. A run that fails
+  in an earlier step, such as the toolchain or chart preparation or the access
+  check, never reaches reconcile and leaves no record: read the failed step's log
+  instead. A stack's component fingerprints are patched only after its checks
+  pass, to keep the scripts' ConfigMap current for a later return to them.
+
+[What a Helmfile run does](#what-a-helmfile-run-does) lists the steps and checks,
+[when a Helmfile run fails](#when-a-helmfile-run-fails) the failure cases, and
+[deployment record](#deployment-record) the fields. The operator checks that the
+table names after a rollout (the Dashboards console and menu check, the OTel Demo
+control-interface check and the public Grafana health endpoint) do not depend on
+the engine.
+
+A merged change to the OpenSearch and Dashboards charts is applied in place by the
+next scheduled run under this engine too, on the existing PVC and without a backup,
+and the run requires the data claim and its volume to be unchanged afterwards. To
+apply it under review instead, merge after the 13:00 UTC run or pause the schedule,
+and dispatch a manual `engine=helmfile` apply. That run ignores `demo_stack` and
+`otel_deploy_scope` and reconciles all ten releases
+([the engine switch](#the-engine-switch)).
+
+### Accepting the first scheduled run
+
+Before activation, review the scope read-only with the schedule disabled. After
+activation, use the first actual scheduled run to accept the deployment, and
+record its run URL. The scheduled failure notification includes the run ID in
+`#jaeger-operations`. Accept the run by the engine it took.
+
+**Scripts engine.** Reconcile the six releases and five component fingerprints
+with the pre-run record, and verify fresh traces, public health, TLS and storage
+bindings.
 [Activation and first-run criteria](cutover.md#review-scheduled-scope)
+
+**Helmfile engine.** Six releases and five fingerprints leave out the four
+companions, so accept on the run's own record. A re-run is a new attempt of the
+same run with its own artifact, `deploy-record-<run id>-<attempt>`, and the record
+names the run but not the attempt. The block therefore reads the run's latest
+attempt, requires it to be a completed, successful scheduled run, and downloads
+only that attempt's record, so an earlier attempt's record cannot stand in for a
+later one that failed. It then requires a digest-mode apply that succeeded,
+verified OCI before OTel, left all ten releases `deployed` and patched the five
+fingerprints:
+
+```bash
+bash -euo pipefail <<'EOF'
+: "${RUN_ID:?Set the scheduled run ID}"
+run=$(gh run view "$RUN_ID" --repo jaegertracing/jaeger-demo --json attempt,event,status,conclusion)
+jq -e '.event == "schedule" and .status == "completed" and .conclusion == "success"' <<<"$run"
+attempt=$(jq -r .attempt <<<"$run")
+record="deploy-record-$RUN_ID-$attempt"
+gh run download "$RUN_ID" --repo jaegertracing/jaeger-demo --name "$record" --dir "$record"
+jq -e --arg run "$RUN_ID" '
+  .run == $run and .event == "schedule" and .outcome == "succeeded"
+  and .operation == "apply" and .imageMode == "digest"
+  and .verifiedStacks == ["oci", "otel"] and .generatorRestarts == ["oci", "otel"]
+  and (.releases | length) == 10 and all(.releases[]; .statusAfter == "deployed")
+  and (.fingerprints | length) == 5' "$record/deploy-record.json"
+jq -r '.releases[] | [.id, .revisionBefore, .revisionAfter, .changed] | @tsv' "$record/deploy-record.json"
+echo "Accepted on attempt $attempt of run $RUN_ID"
+EOF
+```
+
+Both `jq -e` checks print `true`, or the block stops at the one that fails. The
+table that follows has the revisions to compare with the
+pre-run record: a release whose inputs did not change keeps its revision. The
+record's `checks` hold each stack's check results with the running image
+references. Then verify fresh traces in both Jaeger instances, the public routes
+and their certificates, and that the OpenSearch data claim is still bound to its
+volume, as for a scripts run. Keep the run URL and the record in the release
+record; the artifact expires after 90 days.
 
 ## Failure handling
 
@@ -492,9 +598,11 @@ Two operator steps follow the merge. Neither blocks a deployment.
 ten releases of `helmfile.yaml` and `helmfile-resources.yaml.gotmpl` from the same
 `deploy` job, identities, role and concurrency group as the scripts
 ([#73](https://github.com/jaegertracing/jaeger-demo/issues/73)). Its first
-production use is manual adoption: the procedure, including the order of the
-companion installs and the no-op apply that follows, is
-[#74](https://github.com/jaegertracing/jaeger-demo/issues/74).
+production use is manual adoption. The [Helmfile adoption](cutover.md#helmfile-adoption)
+runbook gives the procedure: the operator shell and checks, the ownership patches
+and companion installs in their order, the adoption apply and the no-op that
+follows, and the recovery, rollback and de-adoption steps
+([#74](https://github.com/jaegertracing/jaeger-demo/issues/74)).
 
 ### The engine switch
 
@@ -513,13 +621,54 @@ reviewed change that sets [helmfile/images.yaml](../helmfile/images.yaml) to
 `mode: digest`: a scheduled run refuses `live` mode, so with `live` every scheduled
 run would stop at **Resolve and validate images**.
 
-Going back to the scripts is not a switch flip once a companion is installed. The
-scripts `kubectl apply` the supplemental objects that the companion releases then
-own. First pause the schedule and let every queued or running writer finish
+The scripts engine refuses to run while Helm holds a `demo-resources` companion
+release in any of the four release namespaces
+([#158](https://github.com/jaegertracing/jaeger-demo/issues/158)). The companions
+own the supplemental ingresses, Services and trace generators, and the scripts
+would `kubectl apply` those objects and restart the generators.
+`deploy.py` checks before its first write, on every route it has: a scheduled
+run, a manual dispatch, the reviewed handover and a clean reinstall.
+
+- **What it reads.** `helm list -n <namespace> --max 0 -o json` for `default`,
+  `jaeger`, `opensearch` and `otel-demo`, one namespace at a time, because the
+  deployer role cannot list releases across namespaces. A listing can omit a
+  release, so a companion that it omits is read by name with
+  `helm history demo-resources -n <namespace> --max 1 -o json`, and only Helm's
+  own `release: not found` counts as absent. Both identities already hold this
+  access ([deployer access](deployer-access.md#helmfile-path)).
+- **What counts.** A companion release in any status, a failed first install
+  included. The ownership labels and annotations on the objects do not count:
+  the guard reads release records only.
+- **What a refused run looks like.** **Reconcile demo components** fails with an
+  error annotation that names each namespace holding a companion release and its
+  status, and says that the Helmfile engine is required. The run has read the
+  releases and written nothing: no `kubectl apply`, no `helm upgrade`, no
+  generator restart and no fingerprint. Dispatch again with `engine=helmfile`
+  and `expected_config_sha`, as below. A release read that fails, for example on
+  a denied request, stops the run the same way and is never taken as an absent
+  release.
+- **Where it runs.** In `deploy.py` itself, not in a workflow step, so a run of
+  `scripts/demo/deploy.py` from a shell meets it too. It reads the cluster that
+  `kubectl` writes to and Helm's Secret storage: it ignores `HELM_DRIVER`,
+  `HELM_NAMESPACE` and the `HELM_KUBE*` variables, which could point Helm at
+  another cluster or storage driver where no companion exists.
+- **What it does not cover.** A stack script run directly
+  (`examples/oci/deploy-all.sh` or `examples/otel-demo/deploy-all.sh`), which no
+  workflow does and only an administrator does from a shell
+  ([deployer access](deployer-access.md)), does not pass through `deploy.py`.
+  On a cluster with a companion release, do not run one.
+
+So on an adopted cluster a manual dispatch that leaves `engine` at its default is
+refused, and so is a scheduled run while `DEMO_DEPLOY_ENGINE` is not `helmfile`.
+
+Going back to the scripts is therefore not a switch flip once a companion is
+installed. First pause the schedule and let every queued or running writer finish
 ([failure handling](#failure-handling)), then complete
 [De-adopt companion releases](cutover.md#de-adopt-companion-releases) for each
 adopted namespace, and only then unset `DEMO_DEPLOY_ENGINE` or dispatch with
-`engine=scripts`. A verified Helmfile apply patches the five component
+`engine=scripts`. Step 1 of de-adoption deletes the release records, which is
+what lifts the refusal; complete the remaining steps as well, because the guard
+does not check that the ownership metadata was removed. A verified Helmfile apply patches the five component
 fingerprints in `default/jaeger-demo-deployment-revisions` one key at a time, as
 `deploy.py` does, so the first script run after that does not select components
 only because Helmfile deployed them.
@@ -568,7 +717,7 @@ and restarts nothing, so no pod template changes. A scheduled run never installs
 
 [helmfile/images.yaml](../helmfile/images.yaml) sets the image mode.
 
-- **`live`**, the committed mode. Reconcile reads the Jaeger and HotROD references
+- **`live`**, the mode of ownership adoption. Reconcile reads the Jaeger and HotROD references
   of both stacks from the running Deployments with `live_observation.py` and
   renders each one exactly, as a tag. A reference that is not
   `docker.io/<repository>:<tag>` is refused, because any other form would change
@@ -579,7 +728,9 @@ and restarts nothing, so no pod template changes. A scheduled run never installs
   --detailed-exitcode` of every release with the apply's own values and flags, and
   refuses the run if any release would change (or is not `deployed`, which Helmfile
   reports as a change). The diff output stays out of the log.
-- **`digest`**, set by a later reviewed pull request after adoption. **Resolve and
+- **`digest`**, the committed mode since ownership adoption was verified. Its first
+  apply changes the Jaeger and HotROD pod templates of both stacks from tag to
+  `tag@sha256` references, so those four Deployments roll once. **Resolve and
   validate images** selects the images for the upstream `main` commit that **Resolve
   upstream Jaeger main** already exported as `MAIN_SHA`, with the image tag inputs,
   so the summary and the selection name one commit. It renders both Jaeger releases
@@ -661,8 +812,42 @@ the pinned tools for every Helm and Helmfile call:
    in the companion sources. This is stricter than the scripts, which only log
    Certificate readiness: a missing or unready one fails the run. The `default`
    Certificate is not checked, because the deployer role lists Certificates only in
-   the OTel namespaces. The health checks are retried up to ten times, 30 seconds
-   apart. OTel never starts when OCI fails.
+   the OTel namespaces. OTel never starts when OCI fails.
+
+   Each stack's `stack_health.py` evidence must be newer than the start of that
+   stack's checks, which is after its last release and its generator restart
+   ([#160](https://github.com/jaegertracing/jaeger-demo/issues/160)): a `frontend`
+   or `checkout` server span without an error status started after it, and the SPM bucket with positive
+   server calls and finite latency is one whose whole two-minute rate window began
+   after it. The server span is the proof that a request completed after the change,
+   because a span is stored only once it has ended; for the OTel stack it is a
+   `PlaceOrder` order. Another span of the service does not count: its client spans
+   keep arriving while its requests hang. A server span that ended with an error
+   does not count either: `checkout` ends an order whose charge fails that way. One
+   such span is enough, so the check shows that requests can succeed, not how many
+   do. It is looked for in the service's 20 newest traces only, so a request that
+   succeeded just after the change and was followed by 20 failed or hanging ones
+   does not pass: the stack does not work now. The bucket alone would not be that proof
+   on the OCI stack, whose span metrics are flushed every 60 seconds and scraped
+   every 15, so a window can count calls that ended up to about 75 seconds before
+   it began. On the OCI stack even the server span can be a probe: the kubelet's
+   liveness and readiness probes request HotROD's `/hotrod`, and each is a
+   `frontend` server span, so the span and the bucket stay healthy while dispatches
+   hang. The OCI check therefore also completes one dispatch itself
+   (`/hotrod/dispatch?customer=123` must name a driver), as the deploy scripts did.
+   The OTel stack needs no such request for `checkout`: nothing probes it, and an
+   order that hangs leaves no server span. Its check completes a dispatch of its own
+   HotROD too, which `checkout` says nothing about. Both requests are part of every
+   run of the check, also the routine one of the smoke check
+   ([public health checks](helmfile-applications.md#public-health-checks)). No bucket can qualify
+   until three to four minutes after the start, so the engine waits once for the
+   first one and then tries up to ten times, 30 seconds apart. A healthy run
+   therefore takes three to four minutes longer per stack than the checks
+   themselves, and a stack with no such bucket fails about eight and a half minutes
+   after its checks began, plus the time of the requests. The check proves that
+   orders completed in the minutes after the change. It cannot see a fault that
+   develops later; the [smoke check](../scripts/demo/README.md#scheduled-smoke-check)
+   covers that.
 6. On an apply, after a stack's checks pass, patches that stack's component
    fingerprints.
 
@@ -681,32 +866,69 @@ The **Helmfile deploy driver rehearsal** CI job runs the driver on a kind cluste
 as a user bound to `ops/rbac/deployer.yaml`, with synthetic application charts,
 the real `demo-resources` chart and stub image selection, registry lookup, health
 and trace checks. Its live-mode pass reads fixture Jaeger and HotROD Deployments and
-runs the production rollout, storage and Certificate checks.
+runs the production rollout, storage and Certificate checks. On a second cluster the
+same job runs the adoption runbook's marked commands verbatim, through the
+deployer kubeconfig the runbook writes
+([how they are rehearsed](cutover.md#how-the-commands-run-and-how-they-are-rehearsed)).
 
 ### When a Helmfile run fails
 
 - **Refused** (the record's `outcome`): nothing was written. Fix the input or the
   state the error names. A release in a `pending-*` or `unknown` state, or a
-  missing application release, needs an operator before any run continues. A listing
+  missing application release, needs an operator before any run continues
+  ([recover a pending release](cutover.md#recover-a-pending-release)). A listing
   and history that disagree mean another writer was active: let it finish and run
   again.
 - **The live image read or the OpenSearch binding read refuses**, for example while
   a Deployment is still rolling out or a Pod is not on its registry digest: this is
   operator repair under the adoption runbook
-  ([#74](https://github.com/jaegertracing/jaeger-demo/issues/74)). Do not fall back
-  to the scripts to get past it.
+  ([incidents and escalation](cutover.md#incidents-and-escalation)). Do not fall
+  back to the scripts to get past it.
 - **Failed** after a write: the releases before the failure were reconciled and
   later ones were not touched. A failed OCI check leaves every OTel release as it
   was. A Jaeger release that fails rolls back by itself (`atomic`); any other
-  failed release stays `failed`, and the next run syncs it. Fingerprints are
-  patched only for a stack that passed its checks.
+  failed release stays `failed`. In `digest` mode the next run syncs it. In `live`
+  mode the next apply is refused, because its read-only diff reports a release
+  that is not `deployed` as changed; return the release to its last deployed
+  revision first ([recover a failed release](cutover.md#recover-a-failed-release)).
+  An upgrade that fails on an immutable StatefulSet field needs
+  [its own repair](cutover.md#repair-an-immutable-statefulset-field).
+  Fingerprints are patched only for a stack that passed its checks.
+- **`otel-demo/otel-demo` fails at Helm's wait and a new `flagd` Pod is not Ready**:
+  its readiness probe reads `/readyz` on flagd's management port, which answers 200
+  only once the flag file is read, so a `flagd` that starts without syncing never
+  joins the Service ([#160](https://github.com/jaegertracing/jaeger-demo/issues/160)).
+  The previous `flagd` Pod keeps serving while the new one is unready, so the shop
+  keeps working; the release is `failed` and the next `digest` run syncs it again.
+  Read the unready Pod's log first: after `starting sync from` a healthy flagd
+  logs nothing more, and one whose file never reaches its store warns `timeout
+  while waiting for all sync sources` after five seconds. The deployer role cannot
+  delete a Pod. An administrator deletes the unready one, and its Deployment starts
+  another.
+- **A stack's checks fail with no server span without an error, or no SPM bucket,
+  newer than the change**: the application stopped completing requests after the
+  run's writes, every request since has failed, or its traffic stopped. On the OCI
+  stack the check's own dispatch can also fail or time out while the routes and
+  spans look healthy; request `https://demo.jaegertracing.io/hotrod/dispatch?customer=123`
+  and read the newest `frontend` traces of `GET /hotrod/dispatch`. For the
+  OTel stack, open the newest `checkout` traces. An order that hangs has no
+  `PlaceOrder` span at all, because a span is stored only once it has ended: its
+  trace shows `checkout`'s client spans, such as `oteldemo.CartService/GetCart`,
+  without their parent. An order that failed has a `PlaceOrder` span with an
+  error. Then look at the Pods of `payment` and `flagd`.
+  The record's `evidenceSince` holds the time the failed checks were bound to; pass
+  it as `--since` to `stack_health.py` to repeat them.
+  The releases are `deployed`, so the next run applies nothing new to them and
+  verifies again; fix the cause first.
 - **A failed first companion install** leaves revision 1 `failed`. Recover with
   [De-adopt companion releases](cutover.md#de-adopt-companion-releases) step 1,
   then install again.
 - To return to the scripts, follow [the engine switch](#the-engine-switch): pause,
   drain the writers and de-adopt first. The general rules above (Slack
   notification, rollback by recorded revision, no OpenSearch downgrade) apply
-  unchanged.
+  unchanged. A rollback to a revision a run recorded, and how it must be paired
+  with the schedule or a revert because the next apply re-applies `main`, is in
+  [roll back to a recorded revision](cutover.md#roll-back-to-a-recorded-revision).
 
 ### Deployment record
 
@@ -719,7 +941,10 @@ reference, source commit and digest, the compatibility receipt or `live: not
 revalidated`, the tool versions and archive SHA-256 of the toolchain lock, the
 chart archive SHA-256s and Jaeger chart commit, each selected release's status and
 revision before, method, revision after and whether it changed, the stack check
-results with the running image references, the generator restarts, the patched
+results with the running image references, the time each stack's health
+evidence had to be newer than (`evidenceSince`, written before the stack's checks
+start, so a failed verification keeps it; a passed check repeats it as
+`evidenceSinceUTC`), the generator restarts, the patched
 fingerprints and the outcome. When Helm's history cannot be read after a write,
 the revision after and `changed` are recorded as unknown (`null`), never as a
 change. A refusing adoption gate is recorded with its name (`live-diff` or
@@ -800,7 +1025,9 @@ first, then:
    [change and verification process](#change-and-verification-process). For the
    OTel sample application, confirm that <https://shop.demo.jaegertracing.io/>
    loads, that <https://jaeger.demo.jaegertracing.io> shows a fresh `checkout`
-   trace, and that `python3 scripts/demo/stack_health.py --stack otel` passes.
+   trace, and that `python3 scripts/demo/stack_health.py --stack otel --since <time>`
+   passes, where `<time>` is the UTC time the run finished, for example
+   `2026-11-25T16:37:00Z`. It can pass from about four minutes after that time.
 3. Enable the schedule again and confirm that the next scheduled run succeeds.
    The change is not accepted until it does.
 
