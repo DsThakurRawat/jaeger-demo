@@ -83,6 +83,14 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
   ([#154](https://github.com/jaegertracing/jaeger-demo/pull/154),
   fixes [#144](https://github.com/jaegertracing/jaeger-demo/issues/144))
 
+### Removed
+
+- The OTel demo's Jaeger values no longer carry a HotROD image tag. Both deploy
+  paths already set the image, so the leftover `1.72.0` only disagreed with the
+  real `2.23.0` pin in `deploy-all.sh`; rendered objects are unchanged
+  ([#194](https://github.com/jaegertracing/jaeger-demo/pull/194),
+  fixes [#193](https://github.com/jaegertracing/jaeger-demo/issues/193)).
+
 ## 2026-11-27
 
 ### Changed

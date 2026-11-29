@@ -26,11 +26,10 @@ allInOne:
                 app.kubernetes.io/name: opensearch
 
 
-# Enable HotROD demo application
+# Enable HotROD demo application. Its image is set by each deploy path, not here:
+# HOTROD_IMAGE_TAG in deploy-all.sh, or helmfile/jaeger-images.yaml.gotmpl.
 hotrod:
   enabled: true
-  image:
-    tag: "1.72.0"
   args:
     - all
   extraArgs:

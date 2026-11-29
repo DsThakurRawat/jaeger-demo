@@ -55,6 +55,16 @@ testJaegerWritesDailyIndicesWithDefaultDateLayout() {
   assertEquals "$(grep -c 'rollover_frequency:' "$CONFIG")" "$(grep -c 'rollover_frequency: "day"' "$CONFIG")"
 }
 
+# Both deploy paths set every HotROD image field, so a pin here would only go stale
+# (it sat at 1.72.0 after the real pin moved to 2.23.0, #193).
+# shellcheck disable=SC2016 # the expected strings are literal source text
+testHotrodImageIsLeftToTheDeployPaths() {
+  image=$(awk '/^hotrod:/{b=1;next} b&&/^[^ #]/{b=0} b&&/^  image:/{print; exit}' "$VALUES")
+  assertNull "hotrod.image should not be set in jaeger-values.yaml" "$image"
+  assertContains "$(cat "$DIR/deploy-all.sh")" '--set hotrod.image.tag="${HOTROD_IMAGE_TAG}"'
+  assertContains "$(cat "$DIR/../../helmfile/jaeger-images.yaml.gotmpl")" '$images.hotrod.tag'
+}
+
 testQueryReadsUIConfigFromChartMount() {
   assertEquals "/etc/jaeger/ui-config/ui-config.json" "$(value_in_block extensions "      config_file" "$CONFIG")"
 }
