@@ -20,6 +20,18 @@ Jaeger and HotROD product changes are recorded in the
 [core changelog](https://github.com/jaegertracing/jaeger/blob/main/CHANGELOG.md).
 Earlier hosted-demo history is in core up to the extraction cutoff below.
 
+## 2026-11-29
+
+### Changed
+
+- The **Rendered resource changes** job now renders the head from the chart archives
+  that `scripts/demo/chart_archives.py state` verified against the lock, and fails
+  when they do not verify. A base with a Helmfile is verified the same way, and
+  only a script-era base keeps the publisher render; the summary says which side
+  was verified.
+  ([#154](https://github.com/jaegertracing/jaeger-demo/pull/154),
+  fixes [#144](https://github.com/jaegertracing/jaeger-demo/issues/144))
+
 ## 2026-11-27
 
 ### Changed
