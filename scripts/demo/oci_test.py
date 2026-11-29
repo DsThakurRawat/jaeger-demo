@@ -1,6 +1,7 @@
 # Copyright (c) 2026 The Jaeger Authors.
 # SPDX-License-Identifier: Apache-2.0
 
+import base64
 import hashlib
 import json
 import os
@@ -419,6 +420,67 @@ elif command == "curl":
         self.assertEqual([{"apiGroups": [""], "resources": ["secrets"], "verbs": ["get", "create"]}], role["rules"])
         create, = (obj for obj in hooks if obj["kind"] == "Job" and obj["metadata"]["name"].endswith("-admission-create"))
         self.assertFalse([arg for arg in create["spec"]["template"]["spec"]["containers"][0]["args"] if arg.startswith("--secret-type")])
+
+    def test_opensearch_disk_alerts_fire_before_the_watermarks_and_reach_slack(self):
+        values_file = deploy.ROOT / "examples/oci/monitoring-values.yaml"
+        objects = [obj for obj in yaml.safe_load_all(self.render_monitoring("--values", str(values_file))) if obj]
+        # OpenSearch's defaults apply: the low, high and flood-stage watermarks are 85%, 90% and 95%.
+        self.assertNotIn("cluster.routing.allocation.disk",
+                         (deploy.ROOT / "examples/otel-demo/opensearch-values.yaml").read_text())
+        rule, = (obj for obj in objects if obj["kind"] == "PrometheusRule"
+                 and obj["metadata"]["name"] == "prometheus-kube-prometheus-opensearch-disk")
+        group, = rule["spec"]["groups"]
+        alerts = {entry["alert"]: entry for entry in group["rules"]}
+        self.assertEqual({"OpenSearchDataVolumeFillingUp", "OpenSearchDataVolumeHighWatermark",
+                          "OpenSearchDataVolumeStatsMissing"}, set(alerts))
+        selector = '{job="kubelet", metrics_path="/metrics", namespace="opensearch"}'
+        for name, threshold, severity in (("OpenSearchDataVolumeFillingUp", "0.80", "warning"),
+                                          ("OpenSearchDataVolumeHighWatermark", "0.90", "critical")):
+            with self.subTest(alert=name):
+                expr = " ".join(alerts[name]["expr"].split())
+                # OpenSearch measures available bytes, so reserved blocks count as used.
+                self.assertEqual(f"1 - ( kubelet_volume_stats_available_bytes{selector} / "
+                                 f"kubelet_volume_stats_capacity_bytes{selector} ) > {threshold}", expr)
+                self.assertEqual({"severity": severity, "notify": "slack"}, alerts[name]["labels"])
+        # The warning comes before the 85% low watermark, the critical alert at the 90% high one.
+        self.assertLess(float(alerts["OpenSearchDataVolumeFillingUp"]["expr"].rsplit(">", 1)[1]), 0.85)
+        self.assertEqual(0.90, float(alerts["OpenSearchDataVolumeHighWatermark"]["expr"].rsplit(">", 1)[1]))
+        missing = alerts["OpenSearchDataVolumeStatsMissing"]
+        self.assertEqual(f"absent(kubelet_volume_stats_capacity_bytes{selector})", missing["expr"])
+        self.assertEqual({"severity": "warning", "notify": "slack"}, missing["labels"])
+        # The documented delays: long enough to skip a brief spike, short enough that the warning
+        # still lands before the 85% low watermark at the November 29 growth of about 0.4% an hour.
+        self.assertEqual({"OpenSearchDataVolumeFillingUp": "15m", "OpenSearchDataVolumeHighWatermark": "5m",
+                          "OpenSearchDataVolumeStatsMissing": "1h"},
+                         {name: entry.get("for") for name, entry in alerts.items()})
+
+        secret, = (obj for obj in objects if obj["kind"] == "Secret"
+                   and obj["metadata"]["name"] == "alertmanager-prometheus-kube-prometheus-alertmanager")
+        config = yaml.safe_load(base64.b64decode(secret["data"]["alertmanager.yaml"]))
+        # Only notify=slack alerts reach Slack; Watchdog and every other alert stay on 'null'.
+        self.assertEqual("null", config["route"]["receiver"])
+        self.assertEqual([{"receiver": "null", "matchers": ['alertname = "Watchdog"']},
+                          {"receiver": "slack", "matchers": ['notify = "slack"']}], config["route"]["routes"])
+        slack, = (receiver for receiver in config["receivers"] if receiver["name"] == "slack")
+        target, = slack["slack_configs"]
+        self.assertTrue(target["send_resolved"])
+        # The same channel as the workflows' posts with SLACK_WEBHOOK_URL.
+        self.assertEqual("#jaeger-operations", target["channel"])
+        self.assertIn("SLACK_CHANNEL: '#jaeger-operations'",
+                      (deploy.ROOT / ".github/workflows/demo-smoke.yml").read_text())
+        self.assertNotIn("api_url", target)
+        # The webhook comes from a Secret the chart does not render, mounted optionally so
+        # Alertmanager starts without it.
+        alertmanager, = (obj for obj in objects if obj["kind"] == "Alertmanager")
+        volume, = alertmanager["spec"]["volumes"]
+        mount, = alertmanager["spec"]["volumeMounts"]
+        self.assertEqual({"secretName": "alertmanager-slack-webhook", "optional": True}, volume["secret"])
+        self.assertEqual((volume["name"], True), (mount["name"], mount["readOnly"]))
+        self.assertEqual(mount["mountPath"] + "/url", target["api_url_file"])
+        self.assertFalse([obj["metadata"]["name"] for obj in objects
+                          if obj["metadata"]["name"] == "alertmanager-slack-webhook"])
+        self.assertNotIn("hooks.slack.com", yaml.safe_dump_all(objects) + base64.b64decode(
+            secret["data"]["alertmanager.yaml"]).decode())
 
     def test_monitoring_hook_images_are_pinned_to_reviewed_chart_tags(self):
         def hook_images(rendered):

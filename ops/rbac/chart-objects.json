@@ -2497,6 +2497,19 @@
       "hookEvents": "post-install,post-upgrade"
     },
     {
+      "component": "oci-monitoring",
+      "release": "prometheus",
+      "scope": "default",
+      "apiGroup": "monitoring.coreos.com",
+      "resource": "prometheusrules",
+      "name": "prometheus-kube-prometheus-opensearch-disk",
+      "verbs": [
+        "get",
+        "patch"
+      ],
+      "source": "pinned Helm upgrade render"
+    },
+    {
       "component": "oci-jaeger",
       "release": "jaeger",
       "scope": "default",

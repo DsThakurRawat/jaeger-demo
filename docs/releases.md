@@ -454,6 +454,11 @@ maintenance preserves storage:
   workflow, approved by a `demo-apply` reviewer.
 - **Index retention** removes Jaeger indices older than 7 days
   ([index retention](../examples/otel-demo/README.md#index-retention)).
+- **Disk alerts** post to `#jaeger-operations` when the data volume passes 80%
+  and 90%, before OpenSearch's flood-stage watermark blocks ingestion at 95%,
+  and when its volume metrics are missing. They need the
+  `alertmanager-slack-webhook` Secret, which an administrator creates once
+  ([OpenSearch disk alerts](../examples/otel-demo/README.md#opensearch-disk-alerts)).
 
 The one destructive operation is the manual [trace reset](#reset-the-trace-data)
 below. It deletes trace indices and keeps the data volume. No workflow identity

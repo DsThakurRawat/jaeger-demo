@@ -25,7 +25,7 @@ The following components are deployed as part of the Jaeger demo setup:
 
 - **Jaeger All-in-One**: Tracing backend (collector, query, UI, agent in one pod)
 - **HotROD Demo App**: Sample microservices application for tracing demonstration
-- **Prometheus Monitoring Stack**: Includes Prometheus, Grafana, and Alertmanager for metrics and dashboards
+- **Prometheus Monitoring Stack**: Includes Prometheus, Grafana, and Alertmanager for metrics and dashboards. Alertmanager posts the OTel demo's OpenSearch disk alerts to Slack and drops every other alert ([OpenSearch disk alerts](../otel-demo/README.md#opensearch-disk-alerts))
 - **Load Generator**: Continuously generates traces from the HotROD app
 
 To deploy the entire infrastructure with a single command, run:

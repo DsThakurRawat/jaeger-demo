@@ -90,7 +90,7 @@ flowchart LR
 ```
 
 The second diagram follows the traces. Thick arrows carry traces and dotted
-arrows carry metrics. Nodes are labelled `namespace/release`. Endpoints come from
+arrows carry metrics and alerts. Nodes are labelled `namespace/release`. Endpoints come from
 both `jaeger-values.yaml` files, `config.yaml`, `monitoring-values.yaml`,
 `jaeger-config.yaml`, `otel-demo-values.yaml`, `opensearch-dashboard-values.yaml`
 and the two load generators, which are supplemental manifests outside the Helm
@@ -104,10 +104,12 @@ flowchart TB
         oci_hotrod["HotROD<br/>default/jaeger"]
         oci_jaeger["Jaeger, traces in memory<br/>default/jaeger"]
         prometheus["Prometheus<br/>default/prometheus"]
+        alertmanager["Alertmanager<br/>default/prometheus"]
         oci_gen -- "HTTP /hotrod/dispatch" --> oci_hotrod
         oci_hotrod == "OTLP HTTP :4318" ==> oci_jaeger
         prometheus -. "scrapes span metrics :8889" .-> oci_jaeger
         oci_jaeger -. "SPM queries :9090" .-> prometheus
+        prometheus -. "OpenSearch disk alerts" .-> alertmanager
     end
 
     subgraph otel["OTel stack"]
@@ -125,6 +127,9 @@ flowchart TB
         dashboards -- "queries" --> opensearch
     end
 
+    slack["Slack #jaeger-operations"]
+    opensearch -. "data volume use,<br/>kubelet volume stats" .-> prometheus
+    alertmanager -. "notify=slack only" .-> slack
     oci ~~~ otel
 ```
 

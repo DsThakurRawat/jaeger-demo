@@ -58,3 +58,105 @@ grafana:
       domain: demo.jaegertracing.io
       root_url: "%(protocol)s://%(domain)s/grafana/"
       serve_from_sub_path: true
+
+# OpenSearch disk alerts for the OTel demo
+# (examples/otel-demo/README.md#opensearch-disk-alerts). OpenSearch makes every
+# index read-only at its 95% flood-stage watermark, and trace ingestion stops
+# while every pod still reports Running. Both thresholds use OpenSearch's own
+# measure, available bytes over capacity, so filesystem reserved blocks count as
+# used here as they do there. The warning fires before the 85% low watermark,
+# the critical alert at the 90% high watermark. The third alert fires when the
+# kubelet stops reporting the volume, which would otherwise silence the first two.
+additionalPrometheusRulesMap:
+  opensearch-disk:
+    groups:
+      - name: opensearch-disk
+        rules:
+          - alert: OpenSearchDataVolumeFillingUp
+            expr: |-
+              1 - (
+                kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="opensearch"}
+                  /
+                kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="opensearch"}
+              ) > 0.80
+            for: 15m
+            labels:
+              severity: warning
+              notify: slack
+            annotations:
+              summary: OpenSearch data volume is above 80%.
+              description: >-
+                {{ $labels.persistentvolumeclaim }} in {{ $labels.namespace }} is {{ $value | humanizePercentage }}
+                full. OpenSearch stops allocating shards to it at 85% and makes every index read-only at 95%.
+              runbook_url: https://github.com/jaegertracing/jaeger-demo/blob/main/examples/otel-demo/README.md#opensearch-disk-alerts
+          - alert: OpenSearchDataVolumeHighWatermark
+            expr: |-
+              1 - (
+                kubelet_volume_stats_available_bytes{job="kubelet", metrics_path="/metrics", namespace="opensearch"}
+                  /
+                kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="opensearch"}
+              ) > 0.90
+            for: 5m
+            labels:
+              severity: critical
+              notify: slack
+            annotations:
+              summary: OpenSearch data volume is at the high watermark.
+              description: >-
+                {{ $labels.persistentvolumeclaim }} in {{ $labels.namespace }} is {{ $value | humanizePercentage }}
+                full. At 95% OpenSearch makes every index read-only and trace ingestion stops.
+              runbook_url: https://github.com/jaegertracing/jaeger-demo/blob/main/examples/otel-demo/README.md#opensearch-disk-alerts
+          - alert: OpenSearchDataVolumeStatsMissing
+            expr: |-
+              absent(kubelet_volume_stats_capacity_bytes{job="kubelet", metrics_path="/metrics", namespace="opensearch"})
+            for: 1h
+            labels:
+              severity: warning
+              notify: slack
+            annotations:
+              summary: No disk metrics for the OpenSearch data volume.
+              description: >-
+                Prometheus has no kubelet volume metrics for the opensearch namespace, so the OpenSearch disk
+                alerts cannot fire.
+              runbook_url: https://github.com/jaegertracing/jaeger-demo/blob/main/examples/otel-demo/README.md#opensearch-disk-alerts
+
+# Alerts labelled notify=slack post to the smoke check's Slack channel. Every
+# other alert, Watchdog included, stays on the chart's 'null' receiver. The
+# webhook URL is the key "url" of the Secret alertmanager-slack-webhook in
+# default, which an administrator creates outside the chart
+# (examples/otel-demo/README.md#opensearch-disk-alerts), so it never enters the
+# repository or the Helm release. The volume is optional: without the Secret
+# Alertmanager still starts, and each Slack notification fails and is logged
+# until the Secret exists.
+alertmanager:
+  config:
+    route:
+      receiver: 'null'
+      routes:
+        - receiver: 'null'
+          matchers:
+            - alertname = "Watchdog"
+        - receiver: slack
+          matchers:
+            - notify = "slack"
+    receivers:
+      - name: 'null'
+      - name: slack
+        slack_configs:
+          - api_url_file: /etc/alertmanager/slack/url
+            # The channel and name the workflows' Slack posts use with the same webhook.
+            channel: '#jaeger-operations'
+            username: Jaeger Alertmanager
+            send_resolved: true
+            title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}'
+            text: '{{ range .Alerts }}{{ .Annotations.description }} {{ .Annotations.runbook_url }}{{ "\n" }}{{ end }}'
+  alertmanagerSpec:
+    volumes:
+      - name: slack-webhook
+        secret:
+          secretName: alertmanager-slack-webhook
+          optional: true
+    volumeMounts:
+      - name: slack-webhook
+        mountPath: /etc/alertmanager/slack
+        readOnly: true

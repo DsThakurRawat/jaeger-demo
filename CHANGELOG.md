@@ -22,6 +22,16 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
 
 ## 2026-11-29
 
+### Added
+
+- Alertmanager posts to `#jaeger-operations` when the OTel demo's OpenSearch
+  data volume passes 80% and 90%, before the 95% flood-stage watermark stops
+  trace ingestion, and when the volume's metrics are missing. Other alerts
+  still go nowhere. The alerts need the `alertmanager-slack-webhook` Secret,
+  which an administrator creates once
+  ([#191](https://github.com/jaegertracing/jaeger-demo/pull/191),
+  fixes [#190](https://github.com/jaegertracing/jaeger-demo/issues/190)).
+
 ### Changed
 
 - The OTel demo keeps Jaeger trace indices for 7 days instead of 30, so the
