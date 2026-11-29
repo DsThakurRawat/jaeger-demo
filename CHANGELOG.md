@@ -34,6 +34,10 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
 
 ### Changed
 
+- The OCI demo's fallback HotROD image moves from 1.72.0 to the v2 release
+  2.23.0, pinned by digest. Deployments still take HotROD from the upstream
+  snapshot; this pin applies only to a scripts run with no image tag
+  ([#185](https://github.com/jaegertracing/jaeger-demo/pull/185)).
 - The OTel demo keeps Jaeger trace indices for 7 days instead of 30, so the
   daily indices fit under the OpenSearch disk watermarks and trace ingestion
   is not blocked when the volume fills
