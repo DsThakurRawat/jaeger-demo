@@ -24,6 +24,9 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
 
 ### Changed
 
+- `docs/MIGRATION.md` records the first digest-mode apply that changed no
+  release ([#184](https://github.com/jaegertracing/jaeger-demo/pull/184),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
 - `CONTRIBUTING.md` says pull requests merge as one squash commit, so PR titles
   follow the commit-title rule and an edited squash message keeps every
   `Signed-off-by` line
