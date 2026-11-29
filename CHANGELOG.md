@@ -24,6 +24,11 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
 
 ### Changed
 
+- The OTel demo keeps Jaeger trace indices for 7 days instead of 30, so the
+  daily indices fit under the OpenSearch disk watermarks and trace ingestion
+  is not blocked when the volume fills
+  ([#188](https://github.com/jaegertracing/jaeger-demo/pull/188),
+  fixes [#187](https://github.com/jaegertracing/jaeger-demo/issues/187)).
 - `docs/MIGRATION.md` records the first digest-mode apply that changed no
   release ([#184](https://github.com/jaegertracing/jaeger-demo/pull/184),
   refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).

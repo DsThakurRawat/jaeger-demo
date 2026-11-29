@@ -238,7 +238,7 @@ Jaeger writes one OpenSearch index per day, and OpenSearch has no TTL. The
 `esIndexCleaner` block in `jaeger-values.yaml` enables the Jaeger chart's
 CronJob, which runs `jaeger-es-index-cleaner` daily and deletes
 `jaeger-main-jaeger-{span,service,dependencies,sampling}-<date>` indices older
-than 30 days. The `jaeger-archive-*` indices are not touched. The cleaner's
+than 7 days. The `jaeger-archive-*` indices are not touched. The cleaner's
 `index-prefix` must be `jaeger-main`, the same `index_prefix` in
 `jaeger-config.yaml`. The pinned 2.23.0 cleaner appends a dash and then
 matches `<prefix>jaeger-{span,service,dependencies,sampling}-<date>`.
@@ -247,7 +247,13 @@ matches `<prefix>jaeger-{span,service,dependencies,sampling}-<date>`.
 Without retention the data volume eventually passes the OpenSearch flood-stage
 watermark (95% disk), which makes the indices read-only and stops trace
 ingestion while every pod still reports `Running`. To size retention, keep
-`numberOfDays` times the daily index size well under the volume.
+`numberOfDays` plus one times the daily index size under the 85% low watermark
+of the volume: the cleaner runs once a day, on the chart's `55 23 * * *`
+schedule, and the current day's index is still growing. Read the daily index
+sizes with
+`curl -s 'localhost:9200/_cat/indices/jaeger-main-*?h=index,store.size&s=index'`
+in the `opensearch` container, and recheck them after a chart or load generator
+change ([#187](https://github.com/jaegertracing/jaeger-demo/issues/187)).
 
 The Jaeger deployment uses `jaeger-config.yaml` to configure the Jaeger v2
 `jaeger_storage` extension against the in-cluster OpenSearch service. The Helm

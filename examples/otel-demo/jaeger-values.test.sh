@@ -26,8 +26,8 @@ testIndexCleanerIsEnabled() {
   assertEquals "true" "$(value_in_block esIndexCleaner "  enabled" "$VALUES")"
 }
 
-testRetentionIs30Days() {
-  assertEquals "30" "$(value_in_block esIndexCleaner "  numberOfDays" "$VALUES")"
+testRetentionIs7Days() {
+  assertEquals "7" "$(value_in_block esIndexCleaner "  numberOfDays" "$VALUES")"
 }
 
 testCleanerImageTagIsPinnedToPublishedRelease() {
