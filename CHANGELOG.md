@@ -34,6 +34,10 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
 
 ### Changed
 
+- `docs/MIGRATION.md` records the reviewed kube-prometheus-stack 93.9.0 chart
+  bump applied with the schedule paused
+  ([#192](https://github.com/jaegertracing/jaeger-demo/pull/192),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
 - The OTel demo's trace generator runs on the `python:3.15.1-slim` image
   instead of `python:3.11.18-slim`, pinned by digest, so the next deployment
   replaces its Pod
