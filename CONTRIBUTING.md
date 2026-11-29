@@ -12,7 +12,11 @@ identifier. Maintainers review changes under
 
 Sign each new commit with `git commit -s`. Capitalize the first word after a
 conventional prefix, for example `fix(deploy): Resolve the core image commit`.
-The extraction PR must use a history-preserving merge; see
+Pull requests merge into `main` as one squash commit; merge commits and rebase
+merges are disabled in the repository settings. A PR with several commits lands
+under its title, so write the PR title in the same conventional form. The squash
+body lists the PR's commit messages; when you edit it, keep every `Signed-off-by`
+line. The extraction PR used a history-preserving merge; see
 [extraction.md](docs/extraction.md). Do not rewrite imported authored commits to
 make them look newly contributed.
 

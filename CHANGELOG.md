@@ -24,6 +24,11 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
 
 ### Changed
 
+- `CONTRIBUTING.md` says pull requests merge as one squash commit, so PR titles
+  follow the commit-title rule and an edited squash message keeps every
+  `Signed-off-by` line
+  ([#183](https://github.com/jaegertracing/jaeger-demo/pull/183),
+  fixes [#182](https://github.com/jaegertracing/jaeger-demo/issues/182)).
 - `docs/MIGRATION.md` records that the Renovate app covers this repository: it
   opened the Dependency Dashboard and its first pull requests on November 29
   ([#181](https://github.com/jaegertracing/jaeger-demo/pull/181),
