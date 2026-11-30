@@ -54,6 +54,12 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
   generator images read from the cluster afterwards
   ([#226](https://github.com/jaegertracing/jaeger-demo/pull/226),
   refs [#222](https://github.com/jaegertracing/jaeger-demo/issues/222)).
+- Both trace generator Deployments name their image `docker.io/library/python`
+  instead of the short name `python`, with the same tag and digest, so the pull
+  does not depend on how a node resolves short names. A test now requires every
+  image in the supplemental manifests to name its registry
+  ([#225](https://github.com/jaegertracing/jaeger-demo/pull/225),
+  refs [#224](https://github.com/jaegertracing/jaeger-demo/issues/224)).
 - `docs/MIGRATION.md` ticks the last open exit criteria of phases 1 and 2, each
   with the evidence it rests on and what is not recorded
   ([#213](https://github.com/jaegertracing/jaeger-demo/pull/213),
