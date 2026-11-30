@@ -174,8 +174,8 @@ not authorized to rebuild the installation or repair missing unrelated objects.
    disposition and retain the tested independent recovery route.
 5. Enable the new manual deployment path if GitHub has disabled it. Dispatch only
    the reviewed inputs from main. Transfer the OCI demo first, verify it, then
-   transfer the OTel demo in a separate run. Use `otel_deploy_scope=jaeger` and
-   each stack's existing Jaeger/HotROD commit tags. The workflow always runs
+   transfer the OTel demo in a separate run. Use `engine=scripts`,
+   `otel_deploy_scope=jaeger` and each stack's existing Jaeger/HotROD commit tags. The workflow always runs
    `upgrade`. The stacks may run different image versions; one `demo_stack=all` invocation shares
    image inputs and cannot preserve those differences. Supply the full configuration SHA in
    `expected_config_sha`; the workflow fails before OKE setup if main has changed.
@@ -191,7 +191,7 @@ not authorized to rebuild the installation or repair missing unrelated objects.
    : "${oci_jaeger_tag:?Set the existing OCI Jaeger commit tag}"
    : "${oci_hotrod_tag:?Set the existing OCI HotROD commit tag}"
    gh workflow run ci-deploy-demo.yml --repo jaegertracing/jaeger-demo --ref main \
-     -f "expected_config_sha=$config_sha" \
+     -f "expected_config_sha=$config_sha" -f engine=scripts \
      -f demo_stack=oci -f otel_deploy_scope=jaeger \
      -f "jaeger_image_tag=$oci_jaeger_tag" -f "hotrod_image_tag=$oci_hotrod_tag"
    ```
@@ -204,7 +204,7 @@ not authorized to rebuild the installation or repair missing unrelated objects.
    : "${otel_jaeger_tag:?Set the existing OTel Jaeger commit tag}"
    : "${otel_hotrod_tag:?Set the existing OTel HotROD commit tag}"
    gh workflow run ci-deploy-demo.yml --repo jaegertracing/jaeger-demo --ref main \
-     -f "expected_config_sha=$config_sha" \
+     -f "expected_config_sha=$config_sha" -f engine=scripts \
      -f demo_stack=otel -f otel_deploy_scope=jaeger \
      -f "jaeger_image_tag=$otel_jaeger_tag" -f "hotrod_image_tag=$otel_hotrod_tag"
    ```
@@ -427,8 +427,8 @@ The invariants hold throughout:
   scripts `kubectl apply` the supplemental objects that the companions then own.
   `deploy.py` reads the releases of the four namespaces before its first write
   and stops, naming each namespace that holds a `demo-resources` release, on a
-  manual dispatch that leaves `engine` at its default and on a scheduled run
-  alike ([the engine switch](releases.md#the-engine-switch)). Until the schedule
+  manual dispatch with `engine=scripts` and on a scheduled run alike
+  ([the engine switch](releases.md#the-engine-switch)). Until the schedule
   switches to Helmfile, keep it paused: a scheduled run would only be refused.
   Plan the `mode: digest` pull request to follow adoption closely, because there
   is no daily refresh in between.

@@ -830,7 +830,7 @@ class WorkflowTests(unittest.TestCase):
             expression = expression.replace(name, repr(value))
         return eval(expression.replace('&&', 'and').replace('||', 'or'), {'__builtins__': {}}, {})
 
-    def test_the_schedule_selects_helmfile_only_through_the_variable_and_dispatch_defaults_to_scripts(self):
+    def test_the_schedule_selects_helmfile_only_through_the_variable_and_dispatch_defaults_to_helmfile(self):
         for variable in ('', 'scripts', 'yes', 'true', 'helmfile '):
             for engine in ('', 'helmfile', 'scripts'):
                 with self.subTest(variable=variable, engine=engine):
@@ -839,13 +839,19 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual('helmfile', self.engine('schedule', 'helmfile', ''))
         for variable in ('', 'helmfile'):
             with self.subTest(variable=variable):
-                self.assertEqual('scripts', self.engine('workflow_dispatch', variable, ''))
+                # The variable never reaches a manual run. Without an engine input the run takes
+                # Helmfile: the scripts are refused once a companion release is installed.
+                self.assertEqual('helmfile', self.engine('workflow_dispatch', variable, ''))
                 self.assertEqual('scripts', self.engine('workflow_dispatch', variable, 'scripts'))
                 self.assertEqual('helmfile', self.engine('workflow_dispatch', variable, 'helmfile'))
         workflow = yaml.safe_load((WORKFLOWS / 'ci-deploy-demo.yml').read_text())
         inputs = workflow[True]['workflow_dispatch']['inputs']
-        self.assertEqual(('choice', 'scripts', ['scripts', 'helmfile']),
+        self.assertEqual(('choice', 'helmfile', ['helmfile', 'scripts']),
                          (inputs['engine']['type'], inputs['engine']['default'], inputs['engine']['options']))
+        # Helmfile has no component scope, so the two scope inputs say whose they are.
+        for name in ('demo_stack', 'otel_deploy_scope'):
+            self.assertTrue(inputs[name]['description'].startswith('Scripts engine only; helmfile ignores it. '), name)
+        self.assertIn('Required with the helmfile engine.', inputs['expected_config_sha']['description'])
         self.assertEqual(('apply', ['apply', 'install-companion']),
                          (inputs['helmfile_operation']['default'], inputs['helmfile_operation']['options']))
         self.assertEqual(('none', ['none', 'default', 'jaeger', 'opensearch', 'otel-demo']),

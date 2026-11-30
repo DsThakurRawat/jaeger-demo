@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       expected_config_sha:
-        description: 'Reviewed full SHA. Enables the restricted manual single-stack Jaeger handover guards.'
+        description: 'Reviewed full SHA. Required with the helmfile engine. With the scripts engine it enables the restricted manual single-stack Jaeger handover guards.'
         required: false
       image_tag:
         description: 'Snapshot image tag to deploy for both images. Defaults to jaegertracing/jaeger main.'
@@ -21,7 +21,7 @@ on:
         description: 'HotROD snapshot image tag override. Defaults to image_tag or jaegertracing/jaeger main.'
         required: false
       demo_stack:
-        description: 'Demo stack to deploy. Defaults to the original OCI demo.'
+        description: 'Scripts engine only; helmfile ignores it. Demo stack to deploy. Defaults to the original OCI demo.'
         required: false
         default: oci
         type: choice
@@ -30,7 +30,7 @@ on:
           - otel
           - all
       otel_deploy_scope:
-        description: 'Component scope. monitoring applies to OCI; otel-demo and opensearch apply to OTel.'
+        description: 'Scripts engine only; helmfile ignores it. Component scope. monitoring applies to OCI; otel-demo and opensearch apply to OTel.'
         required: false
         default: jaeger
         type: choice
@@ -43,11 +43,11 @@ on:
       engine:
         description: 'Deployment engine. helmfile runs scripts/demo/helmfile_deploy.py and requires expected_config_sha. scripts is refused while a demo-resources release is installed.'
         required: false
-        default: scripts
+        default: helmfile
         type: choice
         options:
-          - scripts
           - helmfile
+          - scripts
       helmfile_operation:
         description: 'Helmfile engine only. apply reconciles all ten releases; install-companion installs one absent demo-resources release.'
         required: false
@@ -114,10 +114,11 @@ jobs:
       JAEGER_OTEL_DEMO_DEPLOY_SCOPE: ${{ github.event.inputs.otel_deploy_scope || 'jaeger' }}
       RUN_PUBLIC_SMOKE_TESTS: "true"
       GITHUB_EVENT_NAME: ${{ github.event_name }}
-      # The scripts deploy unless a run selects Helmfile: a scheduled run only through the
-      # DEMO_DEPLOY_ENGINE repository variable, a manual run only through its engine input.
-      # deploy.py itself refuses to run while a demo-resources companion release is installed.
-      DEPLOY_ENGINE: ${{ github.event_name == 'schedule' && (vars.DEMO_DEPLOY_ENGINE == 'helmfile' && 'helmfile' || 'scripts') || inputs.engine || 'scripts' }}
+      # A scheduled run takes Helmfile only while the DEMO_DEPLOY_ENGINE repository variable is
+      # 'helmfile', and otherwise the scripts. A manual run takes its engine input, which
+      # defaults to helmfile. deploy.py itself refuses to run while a demo-resources companion
+      # release is installed.
+      DEPLOY_ENGINE: ${{ github.event_name == 'schedule' && (vars.DEMO_DEPLOY_ENGINE == 'helmfile' && 'helmfile' || 'scripts') || inputs.engine || 'helmfile' }}
       HELMFILE_OPERATION: ${{ inputs.helmfile_operation || 'apply' }}
       COMPANION_NAMESPACE: ${{ inputs.companion_namespace || 'none' }}
 

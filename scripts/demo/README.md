@@ -48,10 +48,10 @@ namespaces and refuses to run while one holds a `demo-resources` companion
 release, whose objects the Helmfile engine owns; the error names the namespace
 ([the engine switch](../../docs/releases.md#the-engine-switch)).
 
-`helmfile_deploy.py` is the Helmfile engine of the same `deploy` job, off by
-default. A scheduled run uses it only while the repository variable
-`DEMO_DEPLOY_ENGINE` is `helmfile`, and a manual run only with `engine=helmfile`
-and `expected_config_sha`. `prepare` builds the lock-verified
+`helmfile_deploy.py` is the Helmfile engine of the same `deploy` job. A scheduled
+run uses it only while the repository variable `DEMO_DEPLOY_ENGINE` is `helmfile`.
+A manual run uses it unless it sets `engine=scripts`, and requires
+`expected_config_sha`. `prepare` builds the lock-verified
 `.helmfile-locked.yaml`, `images` resolves and validates digest-mode images before
 any step holds the OCI API key, `diff` reports changes read-only, and `reconcile`
 applies all ten releases, OCI before OTel, through `release_phases.py`, verifies

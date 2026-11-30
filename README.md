@@ -136,9 +136,9 @@ flowchart TB
 The deployment workflow uses [scripts/demo/deploy.py](scripts/demo/deploy.py) to
 select changed components and invoke the stack scripts. The same job can instead run
 the Helmfile engine, [scripts/demo/helmfile_deploy.py](scripts/demo/helmfile_deploy.py),
-which reconciles all ten Helmfile releases, OCI before OTel. It is off by default: a
-scheduled run selects it only while the `DEMO_DEPLOY_ENGINE` repository variable is
-`helmfile`, and a manual run only through its `engine` input
+which reconciles all ten Helmfile releases, OCI before OTel. A scheduled run
+selects it only while the `DEMO_DEPLOY_ENGINE` repository variable is `helmfile`.
+A manual run selects it unless its `engine` input is set to `scripts`
 ([Helmfile engine](docs/releases.md#helmfile-engine)). Once Helmfile owns a
 namespace's supplemental objects through a `demo-resources` companion release,
 `deploy.py` refuses to run, before any write, and names the namespace
@@ -170,12 +170,12 @@ flowchart TB
         apply_env --> access["deployer_access.py check --self<br/>against ops/rbac/deployer.yaml"]
         scheduled_env --> access
         access -- "role complete" --> engine{"DEPLOY_ENGINE"}
-        engine -- "scripts (default)" --> guard{"deploy.py: helm list per namespace<br/>is a demo-resources release installed?"}
+        engine -- "scripts" --> guard{"deploy.py: helm list per namespace<br/>is a demo-resources release installed?"}
         guard -- "yes, in any namespace" --> refused["Refused before any write<br/>the error names the namespace"]
         guard -- "no" --> reconcile["deploy.py selects components<br/>and runs the stack scripts"]
         reconcile --> otel["OTel: opensearch, opensearch-dashboards,<br/>jaeger/jaeger, otel-demo<br/>(an OpenSearch failure blocks the other two)"]
         otel -- "then, not gated on OTel" --> oci["OCI: default/jaeger, default/prometheus"]
-        engine -- "helmfile" --> helmfile["helmfile_deploy.py reconcile<br/>helmfile.yaml and helmfile-resources.yaml.gotmpl"]
+        engine -- "helmfile (manual default)" --> helmfile["helmfile_deploy.py reconcile<br/>helmfile.yaml and helmfile-resources.yaml.gotmpl"]
         helmfile --> hf_oci["OCI: default/prometheus, default/jaeger,<br/>default/demo-resources, then OCI checks"]
         hf_oci -- "only after the OCI checks pass" --> hf_otel["OTel: four application releases,<br/>three demo-resources, then OTel checks"]
         hf_otel --> record["deploy-record.json artifact, 90 days"]
@@ -208,7 +208,8 @@ nothing by fingerprint: every run applies all ten releases, OCI before OTel.
 synced even when its diff is empty
 ([daily component updates](docs/releases.md#daily-component-updates)). The
 `DEMO_DEPLOY_ENGINE` repository variable selects the engine for scheduled runs and
-the `engine` input for manual ones; without either, the workflow runs the scripts.
+the `engine` input, which defaults to `helmfile`, for manual ones. A scheduled run
+without the variable runs the scripts.
 The Helmfile engine is also tested locally and in PR CI, including a kind
 rehearsal as the deployer, and the
 [adoption runbook](docs/cutover.md#helmfile-adoption) covers moving the releases to

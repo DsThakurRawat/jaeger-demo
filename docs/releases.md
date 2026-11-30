@@ -17,9 +17,10 @@ Manual deployments use a reviewed GitHub environment. The
 [script schedule](cutover.md#review-scheduled-scope) runs the same `deploy` job
 and reconciler in its own environment, `demo-scheduled`, behind the
 `DEMO_SCHEDULE_ENABLED` switch. The same job can run the
-[Helmfile engine](#helmfile-engine) instead of the scripts. It is off by default:
-scheduled runs take the scripts until `DEMO_DEPLOY_ENGINE` is `helmfile`, and once a
-companion release is installed the scripts refuse to run
+[Helmfile engine](#helmfile-engine) instead of the scripts. Scheduled runs take
+the scripts until `DEMO_DEPLOY_ENGINE` is `helmfile`, manual runs take Helmfile
+unless they set `engine=scripts`, and once a companion release is installed the
+scripts refuse to run
 ([the engine switch](#the-engine-switch),
 [Helmfile conversion](https://github.com/jaegertracing/jaeger-demo/issues/1)). The
 generated bundle and read-only `plan` operation of the earlier design are retired
@@ -35,7 +36,7 @@ The current workflow supports these inputs:
 | `jaeger_image_tag` | Explicit Jaeger snapshot tag |
 | `hotrod_image_tag` | Explicit HotROD snapshot tag |
 | `image_tag` | Shared fallback when an independent tag is omitted |
-| `engine` | `scripts` (default) or `helmfile`. `scripts` is refused while a `demo-resources` companion release is installed ([the engine switch](#the-engine-switch)) |
+| `engine` | `helmfile` (default) or `scripts`. `scripts` is refused while a `demo-resources` companion release is installed ([the engine switch](#the-engine-switch)) |
 | `helmfile_operation` | Helmfile only: `apply` (default) or `install-companion` |
 | `companion_namespace` | Helmfile `install-companion` only: `default`, `jaeger`, `opensearch` or `otel-demo`; otherwise `none` |
 
@@ -614,7 +615,7 @@ follows, and the recovery, rollback and de-adoption steps
 | Run | Engine |
 | --- | --- |
 | Scheduled | `helmfile` only while the repository variable `DEMO_DEPLOY_ENGINE` is `helmfile`; otherwise, and while it is unset, the scripts |
-| Manual | The `engine` input, default `scripts` |
+| Manual | The `engine` input, default `helmfile` |
 
 The job sets `DEPLOY_ENGINE` from these. With `scripts` the job runs exactly the
 script path: the Helmfile steps are skipped and **Reconcile demo components** runs
@@ -663,8 +664,8 @@ run, a manual dispatch, the reviewed handover and a clean reinstall.
   ([deployer access](deployer-access.md)), does not pass through `deploy.py`.
   On a cluster with a companion release, do not run one.
 
-So on an adopted cluster a manual dispatch that leaves `engine` at its default is
-refused, and so is a scheduled run while `DEMO_DEPLOY_ENGINE` is not `helmfile`.
+So on an adopted cluster a manual dispatch with `engine=scripts` is refused, and
+so is a scheduled run while `DEMO_DEPLOY_ENGINE` is not `helmfile`.
 
 Going back to the scripts is therefore not a switch flip once a companion is
 installed. First pause the schedule and let every queued or running writer finish
@@ -1014,8 +1015,8 @@ first, then:
 
 1. Dispatch **Deploy Jaeger Demo to OKE** from `main` (the workflow always runs
    `upgrade`).
-   - **Scripts engine only**, before Helmfile adoption: dispatch for the affected
-     component. The OTel sample application is `demo_stack=otel` and
+   - **Scripts engine only**, before Helmfile adoption: dispatch with
+     `engine=scripts` for the affected component. The OTel sample application is `demo_stack=otel` and
      `otel_deploy_scope=otel-demo`. OCI monitoring is `demo_stack=oci` and
      `otel_deploy_scope=monitoring`.
    - **After Helmfile adoption**: the Helmfile engine has no component scope and

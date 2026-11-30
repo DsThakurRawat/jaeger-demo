@@ -194,7 +194,7 @@ live source PVC binding before and after the operation, waits for readiness,
 verifies the running database and public Dashboards versions, and sends a fresh
 trace through Jaeger. The public Dashboards status is read up to 30 times, two
 seconds apart, while the route answers 502, 503 or 504 or the connection fails;
-after that the OpenSearch component fails with the last status. A manual `demo_stack=otel`, `otel_deploy_scope=opensearch`
+after that the OpenSearch component fails with the last status. A manual `engine=scripts`, `demo_stack=otel`, `otel_deploy_scope=opensearch`
 dispatch from `main` runs the same upgrade and checks after a `demo-apply`
 reviewer approves it, without the binding comparison. Routine upgrades
 preserve storage. An OpenSearch engine upgrade cannot be rolled back with Helm.

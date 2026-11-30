@@ -163,8 +163,8 @@ nor `failed`, such as the `pending-upgrade` revision that
 [#87](https://github.com/jaegertracing/jaeger-demo/issues/87) describes. Repair
 such a release as an administrator first.
 
-Dispatch **Deploy Jaeger Demo to OKE** from `main` once per component, in this
-order, and verify each before the next:
+Dispatch **Deploy Jaeger Demo to OKE** from `main` once per component, with
+`engine=scripts`, in this order, and verify each before the next:
 
 1. `demo_stack=oci`, `otel_deploy_scope=monitoring`. This is the upgrade that
    failed in [#87](https://github.com/jaegertracing/jaeger-demo/issues/87).
