@@ -20,6 +20,15 @@ Jaeger and HotROD product changes are recorded in the
 [core changelog](https://github.com/jaegertracing/jaeger/blob/main/CHANGELOG.md).
 Earlier hosted-demo history is in core up to the extraction cutoff below.
 
+## 2026-11-30
+
+### Changed
+
+- `docs/MIGRATION.md` records the Alertmanager Slack Secret for the OpenSearch
+  disk alerts and a delivery test to `#jaeger-operations` on the 93.9.0 chart
+  ([#195](https://github.com/jaegertracing/jaeger-demo/pull/195),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
+
 ## 2026-11-29
 
 ### Added
