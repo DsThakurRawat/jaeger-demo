@@ -4,6 +4,7 @@
 import ast
 import http.server
 import os
+import socket
 from pathlib import Path
 import subprocess
 import sys
@@ -96,6 +97,66 @@ class TraceGeneratorTest(unittest.TestCase):
             params = urllib.parse.parse_qs(query)
             self.assertIn(params["customer"][0], ("123", "392", "731", "567"))
             float(params["nonse"][0])
+
+    def test_a_non_2xx_response_logs_an_error_and_the_loop_continues(self):
+        hits = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits.append(self.path)
+                self.send_response(500)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}/hotrod/dispatch"
+        env = dict(os.environ, TARGET_URL=url, SLEEP_SECONDS="0.2")
+        proc = subprocess.Popen([sys.executable, str(SCRIPT)], env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.monotonic() + 15
+            while len(hits) < 3 and time.monotonic() < deadline:
+                time.sleep(0.1)
+            alive = proc.poll() is None
+        finally:
+            proc.kill()
+            out, err = proc.communicate(timeout=10)
+            server.shutdown()
+            server.server_close()
+        # A crash here would stop the traces: urllib raises on non-2xx where
+        # requests did not, and the loop must log and keep dispatching.
+        self.assertTrue(alive)
+        self.assertEqual("", err)
+        self.assertGreaterEqual(len(hits), 3)
+        errors = [line for line in out.splitlines() if "Error: HTTP Error 500" in line]
+        self.assertGreaterEqual(len(errors), 3)
+
+    def test_an_unreachable_target_logs_an_error_and_the_loop_continues(self):
+        # Bind and release a port so nothing listens on it.
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+        probe.close()
+        env = dict(os.environ, TARGET_URL=f"http://127.0.0.1:{port}/hotrod/dispatch",
+                   SLEEP_SECONDS="0.2")
+        proc = subprocess.Popen([sys.executable, str(SCRIPT)], env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and proc.poll() is None:
+                time.sleep(0.1)
+            alive = proc.poll() is None
+        finally:
+            proc.kill()
+            out, err = proc.communicate(timeout=10)
+        self.assertTrue(alive)
+        self.assertEqual("", err)
+        errors = [line for line in out.splitlines() if "Error:" in line]
+        self.assertGreaterEqual(len(errors), 3)
+        self.assertTrue(any("urlopen error" in line for line in errors))
 
 
 if __name__ == "__main__":
