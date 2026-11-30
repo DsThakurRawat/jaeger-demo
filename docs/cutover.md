@@ -3,8 +3,12 @@
 
 # Hosted-demo ownership handover
 
-This runbook describes the Stage 1 script handover. It is not evidence that
-production has migrated. [MIGRATION.md](MIGRATION.md) tracks the phase exits;
+This runbook holds two things. The Stage 1 script handover, up to
+[Helmfile adoption](#helmfile-adoption), is complete and kept as the record of how
+it was done. Helmfile adoption and what follows it (recovery of a failed or
+pending release, rollback, StatefulSet repair, de-adoption, incidents and
+escalation) are the operating procedures. Neither part is evidence of production
+state. [MIGRATION.md](MIGRATION.md) tracks the phase exits;
 [releases.md](releases.md) defines the deployment record and verification contract.
 
 The agent prepares and executes accepted work. Human verification is required for
@@ -220,7 +224,7 @@ not authorized to rebuild the installation or repair missing unrelated objects.
    extracted scripts retain unconditional generator restarts and OTel HotROD
    Deployment replacement; review those expected effects rather than claiming this
    script handover preserves all pod or Deployment identities. Unchanged identity
-   and pod-template adoption tests belong to the later Helmfile transition.
+   and pod-template adoption tests belong to [Helmfile adoption](#helmfile-adoption).
 7. Keep the daily script schedule disabled after the two manual runs. Their success
    verifies only the selected Jaeger components, not the schedule's selection or
    permissions. Obtain the separate scope/access decision described below before
@@ -1526,5 +1530,6 @@ no longer exists.
 Verified initial adoption unlocks guarded automation. Final acceptance requires
 successful scheduled refresh and reviewed Renovate chart update, a healthy no-op
 apply, at least 24 hours of observation, and verified documentation/release
-procedures. Post-adoption refactors then merge before core assets and legacy
-fingerprint state are retired.
+procedures; the [final acceptance checklist](releases.md#final-acceptance-checklist)
+says what counts for each and how to check it. Post-adoption refactors then merge
+before core assets and legacy fingerprint state are retired.

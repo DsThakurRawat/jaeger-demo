@@ -108,8 +108,7 @@ against [`scripts/demo/chart-archives.lock.json`](chart-archives.lock.json)
 with `chart_archives.py`. A chart version without a locked digest, including a
 `PROMETHEUS_STACK_CHART_VERSION` override, fails.
 
-Chart upgrades are separate reviewed changes; do not bundle them with the initial
-repository ownership handover. Keep component updates separate. Major database
+Chart upgrades are separate reviewed changes. Keep component updates separate. Major database
 changes require a tested migration in their reviewed change. Existing missing
 OCI monitoring releases and pending Helm operations must be repaired under
 [core #10002](https://github.com/jaegertracing/jaeger/issues/10002); an upgrade reports that failure instead of skipping monitoring and

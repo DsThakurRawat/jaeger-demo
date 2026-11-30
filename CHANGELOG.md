@@ -22,6 +22,16 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
 
 ## 2026-11-30
 
+### Added
+
+- `docs/releases.md` has a final acceptance checklist for the Helmfile cutover.
+  It says what counts as the scheduled refresh, the reviewed chart update, the
+  no-op apply, the 24-hour observation and the documentation and release-process
+  rehearsal, gives the commands that check them from GitHub and the public
+  endpoints, and leaves the sign-off to the maintainer
+  ([#205](https://github.com/jaegertracing/jaeger-demo/pull/205),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
+
 ### Changed
 
 - `docs/MIGRATION.md` ticks the last open exit criteria of phases 1 and 2, each
@@ -44,6 +54,12 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
   explicitly for a script run after de-adoption; the runbook commands for script
   runs now name it. Scheduled runs still follow `DEMO_DEPLOY_ENGINE`
   ([#199](https://github.com/jaegertracing/jaeger-demo/pull/199),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
+- The release and cutover runbooks and the migration plan's summary no longer
+  describe Helmfile adoption as a future step, and `docs/cutover.md` says which
+  of its parts is the finished script handover and which are the operating
+  procedures
+  ([#205](https://github.com/jaegertracing/jaeger-demo/pull/205),
   refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
 - `docs/MIGRATION.md` records the Alertmanager Slack Secret for the OpenSearch
   disk alerts and a delivery test to `#jaeger-operations` on the 93.9.0 chart
