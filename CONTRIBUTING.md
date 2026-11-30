@@ -16,7 +16,9 @@ Pull requests merge into `main` as one squash commit; merge commits and rebase
 merges are disabled in the repository settings. A PR with several commits lands
 under its title, so write the PR title in the same conventional form. The squash
 body lists the PR's commit messages; when you edit it, keep every `Signed-off-by`
-line. The extraction PR used a history-preserving merge; see
+line. GitHub deletes a merged PR's head branch in this repository; restore it from
+the PR page if you need it. Branches on forks, Renovate's included, and your local
+branches are not deleted. The extraction PR used a history-preserving merge; see
 [extraction.md](docs/extraction.md). Do not rewrite imported authored commits to
 make them look newly contributed.
 
