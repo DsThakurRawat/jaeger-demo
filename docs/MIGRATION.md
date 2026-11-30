@@ -50,9 +50,9 @@ Deliverables:
 Exit criteria:
 
 - [x] Bootstrap checks exist and pass; required review/check settings are verified and restored after the approved one-time repository review bypass
-- [ ] App installation/access gaps have explicit owners; deployment workflows remain manual-only and production access is not enabled prematurely
+- [x] App installation/access gaps have explicit owners; deployment workflows remain manual-only and production access is not enabled prematurely (November 30, `jkowall`: the last app gap, Renovate coverage, closed on November 29; the deployment workflows stayed manual-only until the human-verified handover and schedule of phase 4)
 
-The last open app gap, Renovate coverage, closed on November 29 (see [current evidence](#current-evidence-and-unresolved-gates)). The box stays unticked until a maintainer reviews this.
+The last open app gap, Renovate coverage, closed on November 29 (see [current evidence](#current-evidence-and-unresolved-gates)). The maintainer (`jkowall`) ticked the box on November 30, after the later phases had started.
 
 ### 2. Extraction
 
@@ -71,7 +71,7 @@ Exit criteria:
 
 - [x] Local tests and PR CI passed; the user-authorized history-preserving merge is [613f016](https://github.com/jaegertracing/jaeger-demo/commit/613f01691a2a24704f6de00b201149a0975b03d1). The temporary `jkowall` review bypass was removed immediately afterward and original protections were verified restored.
 - [x] All 55 mapped imported authored commits and seed history are reachable from target main; source cutoff and adapter audit recorded
-- [ ] Documentation commands validated; deployment-ready configuration commit pinned; no hosted core assets removed
+- [x] Documentation commands validated; deployment-ready configuration commit pinned; no hosted core assets removed (November 30, `jkowall`: the phase 4 handover and deployments ran at configuration `df261c2`, and core still holds its hosted assets, with [jaeger#10191](https://github.com/jaegertracing/jaeger/issues/10191) open. No separate validation of the extraction's documentation commands is recorded; the maintainer ticked that part on the phase 4 exit, where the handover, manual deployment and scheduled refresh succeeded)
 
 ### 3. Core hotrod fixture
 

@@ -24,6 +24,10 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
 
 ### Changed
 
+- `docs/MIGRATION.md` ticks the last open exit criteria of phases 1 and 2, each
+  with the evidence it rests on and what is not recorded
+  ([#213](https://github.com/jaegertracing/jaeger-demo/pull/213),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
 - `docs/MIGRATION.md` records the maintainer's decision to close the runbook
   issue without a production walk-through of the recovery, rollback,
   StatefulSet repair and de-adoption steps, which have run only in the kind
