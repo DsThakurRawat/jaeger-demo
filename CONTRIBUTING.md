@@ -66,6 +66,15 @@ make test
 
 `make check` runs `lint`, `test` and `renovate-discovery` in that order.
 
+Every bash block in `docs/releases.md`, and in the Helmfile adoption section of
+`docs/cutover.md`, needs a marker comment on the line before its fence:
+`<!-- rehearse: <id> -->`, `<!-- not-rehearsed: <reason> -->` or
+`<!-- session: <reason> -->`. `make test` fails on a block without one, on a
+block of several commands that is not one `bash -euo pipefail <<'EOF'` script,
+and on a script that reads a documented variable without guarding it.
+[scripts/demo/runbook_blocks.py](scripts/demo/runbook_blocks.py) describes the
+markers and says which test runs each rehearsed block.
+
 The tests mock deployment commands and render pinned public charts. Public network
 access is required for the chart repositories, but no production credentials are
 used. Install the constrained Python libraries in a virtual environment with

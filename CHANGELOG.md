@@ -24,6 +24,14 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
 
 ### Added
 
+- Every command block in `docs/releases.md` now carries a rehearsal marker, and
+  `make test` fails on one without it. The two deployment record checks, for a
+  scheduled refresh and for a no-op apply, are run verbatim by the tests against
+  records the Helmfile engine writes. They are now separate from the download of
+  the record, so accepting a run takes two blocks: the download prints the
+  attempt, and the check takes it as `RUN_ATTEMPT`
+  ([#218](https://github.com/jaegertracing/jaeger-demo/pull/218),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
 - `docs/releases.md` has a final acceptance checklist for the Helmfile cutover.
   It says what counts as the scheduled refresh, the reviewed chart update, the
   no-op apply, the 24-hour observation and the documentation and release-process

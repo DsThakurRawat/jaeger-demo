@@ -183,6 +183,7 @@ that job runs: `scripts/demo/deploy.py` unless the repository variable
 while it is. Read the variable before you read a scheduled run, because the two
 engines select, verify and record differently:
 
+<!-- not-rehearsed: reads a repository variable from GitHub -->
 ```bash
 gh variable get DEMO_DEPLOY_ENGINE --repo jaegertracing/jaeger-demo
 ```
@@ -307,33 +308,45 @@ bindings.
 **Helmfile engine.** Six releases and five fingerprints leave out the four
 companions, so accept on the run's own record. A re-run is a new attempt of the
 same run with its own artifact, `deploy-record-<run id>-<attempt>`, and the record
-names the run but not the attempt. The block therefore reads the run's latest
-attempt, requires it to be a completed, successful scheduled run, and downloads
+names the run but not the attempt. The first block therefore reads the run's
+latest attempt, requires the run to be completed and successful, and downloads
 only that attempt's record, so an earlier attempt's record cannot stand in for a
-later one that failed. It then requires a digest-mode apply that succeeded,
-verified OCI before OTel, left all ten releases `deployed` and patched the five
-fingerprints:
+later one that failed. It serves a run of either event:
 
+<!-- not-rehearsed: reads the run and downloads its artifact from GitHub -->
 ```bash
 bash -euo pipefail <<'EOF'
-: "${RUN_ID:?Set the scheduled run ID}"
+: "${RUN_ID:?Set the run ID}"
 run=$(gh run view "$RUN_ID" --repo jaegertracing/jaeger-demo --json attempt,event,status,conclusion)
-jq -e '.event == "schedule" and .status == "completed" and .conclusion == "success"' <<<"$run"
+jq -e '.status == "completed" and .conclusion == "success"' <<<"$run"
 attempt=$(jq -r .attempt <<<"$run")
-record="deploy-record-$RUN_ID-$attempt"
-gh run download "$RUN_ID" --repo jaegertracing/jaeger-demo --name "$record" --dir "$record"
+gh run download "$RUN_ID" --repo jaegertracing/jaeger-demo \
+  --name "deploy-record-$RUN_ID-$attempt" --dir "deploy-record-$RUN_ID-$attempt"
+echo "Downloaded the record of attempt $attempt ($(jq -r .event <<<"$run")): set RUN_ATTEMPT=$attempt"
+EOF
+```
+
+The second block reads that record and requires a scheduled digest-mode apply
+that succeeded, verified OCI before OTel, left all ten releases `deployed` and
+patched the five fingerprints:
+
+<!-- rehearse: scheduled-record -->
+```bash
+bash -euo pipefail <<'EOF'
+: "${RUN_ID:?Set the scheduled run ID}" "${RUN_ATTEMPT:?Set the attempt the download printed}"
+record="deploy-record-$RUN_ID-$RUN_ATTEMPT/deploy-record.json"
 jq -e --arg run "$RUN_ID" '
   .run == $run and .event == "schedule" and .outcome == "succeeded"
   and .operation == "apply" and .imageMode == "digest"
   and .verifiedStacks == ["oci", "otel"] and .generatorRestarts == ["oci", "otel"]
   and (.releases | length) == 10 and all(.releases[]; .statusAfter == "deployed")
-  and (.fingerprints | length) == 5' "$record/deploy-record.json"
-jq -r '.releases[] | [.id, .revisionBefore, .revisionAfter, .changed] | @tsv' "$record/deploy-record.json"
-echo "Accepted on attempt $attempt of run $RUN_ID"
+  and (.fingerprints | length) == 5' "$record"
+jq -r '.releases[] | [.id, .revisionBefore, .revisionAfter, .changed] | @tsv' "$record"
+echo "Accepted on attempt $RUN_ATTEMPT of run $RUN_ID"
 EOF
 ```
 
-Both `jq -e` checks print `true`, or the block stops at the one that fails. The
+Each `jq -e` check prints `true`, or its block stops there. The
 table that follows has the revisions to compare with the
 pre-run record: a release whose inputs did not change keeps its revision. The
 record's `checks` hold each stack's check results with the running image
@@ -400,12 +413,15 @@ reports a cancelled scheduled run:
 3. To apply it the same day, first list the writers that are running or waiting
    and let them finish:
 
+   <!-- not-rehearsed: lists workflow runs on GitHub -->
    ```bash
+   bash -euo pipefail <<'EOF'
    for workflow in ci-deploy-demo.yml ci-opensearch-reset.yml ci-opensearch-volume-expand.yml; do
      gh api --paginate \
        "repos/jaegertracing/jaeger-demo/actions/workflows/$workflow/runs?per_page=100" \
        --jq '.workflow_runs[] | select(.status != "completed") | {id, event, status, created_at, html_url}'
    done
+   EOF
    ```
 
    Then re-run the cancelled scheduled run. A re-run deploys only while `main` is
@@ -524,6 +540,7 @@ templates. It needs no access beyond the deployer role
 1. Dispatch `operation=list` first. After approval the run prints the indices a
    reset would delete and the ones it would keep, and changes nothing.
 
+   <!-- not-rehearsed: dispatches a workflow on GitHub; the opensearch-reset rehearsal runs the operation on kind -->
    ```bash
    gh workflow run ci-opensearch-reset.yml --repo jaegertracing/jaeger-demo --ref main -f operation=list
    ```
@@ -533,6 +550,7 @@ templates. It needs no access beyond the deployer role
    then dispatch `operation=reset` and type the acknowledgment exactly, with no
    quotes or extra spaces:
 
+   <!-- not-rehearsed: dispatches a workflow on GitHub; the opensearch-reset rehearsal runs the operation on kind -->
    ```bash
    gh workflow run ci-opensearch-reset.yml --repo jaegertracing/jaeger-demo --ref main \
      -f operation=reset -f 'acknowledgment=delete all Jaeger trace indices in opensearch/opensearch-cluster-single-0'
@@ -598,21 +616,43 @@ here for a cluster that still carries the wider role or the tooling's leftovers.
    a disposable Pod `jaeger-os-verify-<run>` that it removed afterwards. The first
    run also created the cluster-scoped VolumeSnapshotClass
    `jaeger-opensearch-oci-retain`. Nothing deleted the retained objects, and the
-   workflow identities can no longer read them. With an administrator kubeconfig,
-   list them first. These commands change nothing:
+   workflow identities can no longer read them. With `KUBECONFIG` set to an
+   administrator kubeconfig, list them first. These commands change nothing:
 
+   <!-- not-rehearsed: lists what the removed backup tooling left, which no rehearsal cluster holds -->
    ```bash
-   kubectl get volumesnapshotclass jaeger-opensearch-oci-retain
-   kubectl -n opensearch get volumesnapshots -l jaegertracing.io/recovery-source=opensearch
+   bash -euo pipefail <<'EOF'
+   : "${KUBECONFIG:?Set the administrator kubeconfig}"
+   # Each snapshot kind exists only where its own CRD is installed, so each is asked for
+   # separately. Any other failure, a denied or failed read included, stops the listing.
+   served=$(kubectl api-resources --api-group=snapshot.storage.k8s.io -o name)
+   if grep -q '^volumesnapshotclasses\.' <<<"$served"; then
+     kubectl get volumesnapshotclass jaeger-opensearch-oci-retain --ignore-not-found
+   else
+     echo "volumesnapshotclasses: not served by this cluster"
+   fi
+   if grep -q '^volumesnapshots\.' <<<"$served"; then
+     kubectl -n opensearch get volumesnapshots -l jaegertracing.io/recovery-source=opensearch
+   else
+     echo "volumesnapshots: not served by this cluster"
+   fi
+   if grep -q '^volumesnapshotcontents\.' <<<"$served"; then
+     kubectl get volumesnapshotcontents \
+       -o custom-columns='NAME:.metadata.name,CLASS:.spec.volumeSnapshotClassName,POLICY:.spec.deletionPolicy,SNAPSHOT:.spec.volumeSnapshotRef.name,NAMESPACE:.spec.volumeSnapshotRef.namespace'
+   else
+     echo "volumesnapshotcontents: not served by this cluster"
+   fi
    kubectl -n opensearch get persistentvolumeclaims,configmaps,pods -l jaegertracing.io/recovery-source=opensearch
-   kubectl get volumesnapshotcontents \
-     -o custom-columns='NAME:.metadata.name,CLASS:.spec.volumeSnapshotClassName,POLICY:.spec.deletionPolicy,SNAPSHOT:.spec.volumeSnapshotRef.name,NAMESPACE:.spec.volumeSnapshotRef.namespace'
    kubectl -n opensearch get persistentvolumeclaims \
      -o custom-columns='NAME:.metadata.name,VOLUME:.spec.volumeName,CAPACITY:.status.capacity.storage,PHASE:.status.phase'
+   echo "The listing is complete"
+   EOF
    ```
 
-   A `NotFound` answer, or an error that the server has no such resource type,
-   means that kind was never created. Deleting anything found is a separate,
+   An empty answer, or the line that a kind is not served by the cluster, means
+   that kind was never created. The listing is complete only when its last line
+   says so: any other error stops it, and a stopped listing is no basis for a
+   cleanup. Deleting anything found is a separate,
    explicitly approved administrator action, because it is not reversible:
 
    - A restored claim `jaeger-os-restore-<run>` is a full copy of the data volume
@@ -713,6 +753,7 @@ only because Helmfile deployed them.
 A manual Helmfile run requires `expected_config_sha`, and the first step refuses
 the run without it. A reviewer approves it in `demo-apply` as usual:
 
+<!-- not-rehearsed: dispatches a workflow on GitHub; the helmfile-deploy rehearsal runs the reconcile on kind -->
 ```bash
 gh workflow run ci-deploy-demo.yml --repo jaegertracing/jaeger-demo --ref main \
   -f engine=helmfile -f expected_config_sha="$(git rev-parse origin/main)"
@@ -723,6 +764,7 @@ reconciles all ten releases, and helm-diff decides which ones change. The first
 install of a companion is a separate dispatch for one namespace, after its
 reviewed ownership patches ([cutover](cutover.md#apply-the-ownership-patches)):
 
+<!-- not-rehearsed: dispatches a workflow on GitHub; the helmfile-runbook rehearsal runs the install on kind -->
 ```bash
 gh workflow run ci-deploy-demo.yml --repo jaegertracing/jaeger-demo --ref main \
   -f engine=helmfile -f expected_config_sha="$(git rev-parse origin/main)" \
@@ -826,6 +868,7 @@ the pinned tools for every Helm and Helmfile call:
    `default/demo-resources`), the OCI checks, the OTel releases in `needs` order
    with their companions last, and the OTel checks. Each release runs alone:
 
+   <!-- not-rehearsed: the engine's own command with placeholders, shown for explanation -->
    ```bash
    helmfile -f .helmfile-locked.yaml --state-values-file <images> \
      -l namespace=<ns>,name=<name> --skip-deps <apply|sync> --concurrency 1 --reset-values \
@@ -904,10 +947,14 @@ To see what a run would change, run the same preparation and then the read-only
 `.helmfile-locked.yaml` is current and its archives match the lock. It reports a
 release that is not `deployed` as changed, because the apply would sync it:
 
+<!-- not-rehearsed: needs the public chart repositories and the registry; the helmfile-deploy rehearsal calls the same functions on kind -->
 ```bash
+bash -euo pipefail <<'EOF'
+: "${KUBECONFIG:?Set a kubeconfig for the cluster; diff only reads}"
 python3 scripts/demo/helmfile_deploy.py prepare
 python3 scripts/demo/helmfile_deploy.py images   # digest mode only
 python3 scripts/demo/helmfile_deploy.py diff
+EOF
 ```
 
 The **Helmfile deploy driver rehearsal** CI job runs the driver on a kind cluster
@@ -1026,6 +1073,7 @@ not succeed, skips a successful run that is not an apply, and stops with an
 error at a successful run that has no record (an expired artifact, or a
 scripts-engine run), because the state cannot then be read from the records:
 
+<!-- not-rehearsed: reads runs and downloads artifacts from GitHub -->
 ```bash
 bash -euo pipefail <<'EOF'
 found=""
@@ -1124,7 +1172,7 @@ sanitized, in the
 [migration plan's evidence](MIGRATION.md#current-evidence-and-unresolved-gates).
 
 1. **Scheduled refresh.** One scheduled run through the Helmfile engine in
-   `digest` mode, accepted with the block in
+   `digest` mode, accepted with the two blocks in
    [Accepting the first scheduled run](#accepting-the-first-scheduled-run).
 2. **Reviewed Renovate chart update.** One chart update that Renovate opened,
    reviewed and merged, then applied either by a scheduled run or under review
@@ -1139,25 +1187,23 @@ sanitized, in the
    the previous run's inputs when its `expected_config_sha` is the commit that
    run deployed and its `jaeger_image_tag` and `hotrod_image_tag` are the source
    commits in that run's record (`image_tag` alone when both are the same
-   commit). The block reads the latest attempt of the run, of either event, and
-   checks that attempt's own record:
+   commit). Download the record of its latest attempt with the first block of
+   [Accepting the first scheduled run](#accepting-the-first-scheduled-run), which
+   takes a run of either event, then check that record:
 
+   <!-- rehearse: noop-record -->
    ```bash
    bash -euo pipefail <<'EOF'
-   : "${RUN_ID:?Set the ID of the no-op run}"
-   run=$(gh run view "$RUN_ID" --repo jaegertracing/jaeger-demo --json attempt,status,conclusion)
-   jq -e '.status == "completed" and .conclusion == "success"' <<<"$run"
-   attempt=$(jq -r .attempt <<<"$run")
-   record="deploy-record-$RUN_ID-$attempt"
-   gh run download "$RUN_ID" --repo jaegertracing/jaeger-demo --name "$record" --dir "$record"
+   : "${RUN_ID:?Set the ID of the no-op run}" "${RUN_ATTEMPT:?Set the attempt the download printed}"
+   record="deploy-record-$RUN_ID-$RUN_ATTEMPT/deploy-record.json"
    jq -e --arg run "$RUN_ID" '
      .run == $run and .outcome == "succeeded" and .operation == "apply" and .imageMode == "digest"
      and .verifiedStacks == ["oci", "otel"] and (.releases | length) == 10
      and all(.releases[]; .statusAfter == "deployed" and .changed == false
        and .revisionBefore == .revisionAfter)
-     and .checks.otel.openSearchDataBindingUnchanged == true' "$record/deploy-record.json"
+     and .checks.otel.openSearchDataBindingUnchanged == true' "$record"
    jq -r '.images | to_entries[] | .key as $stack | .value | to_entries[]
-     | [$stack, .key, .value.sourceCommit, .value.digest] | @tsv' "$record/deploy-record.json"
+     | [$stack, .key, .value.sourceCommit, .value.digest] | @tsv' "$record"
    EOF
    ```
 
@@ -1174,6 +1220,7 @@ sanitized, in the
    is not listed. The listing has one row per run, with the latest attempt's
    conclusion and the time of the last update:
 
+   <!-- not-rehearsed: lists workflow runs on GitHub -->
    ```bash
    bash -euo pipefail <<'EOF'
    : "${FROM:?Set the UTC start of the window, for example 2026-11-30T13:20:00Z}"
@@ -1223,6 +1270,7 @@ sanitized, in the
    of the window, check both stacks and how long each public certificate remains
    valid:
 
+   <!-- not-rehearsed: reads the public demo endpoints -->
    ```bash
    bash -euo pipefail <<'EOF'
    python3 scripts/demo/stack_health.py --stack oci
@@ -1252,9 +1300,9 @@ sanitized, in the
 
    | Procedure | Credential-free test or rehearsal | Production evidence for acceptance |
    | --- | --- | --- |
-   | Daily refresh | `helmfile-deploy` | Item 1 |
+   | Daily refresh | `helmfile-deploy`; the record check of item 1 in `helmfile_deploy_test.py` | Item 1 |
    | Reviewed chart or configuration change, schedule pause and resume | `helmfile-deploy`, PR render diff | Item 2 |
-   | Manual apply with a reviewed commit | `helmfile-deploy` | Item 3 |
+   | Manual apply with a reviewed commit | `helmfile-deploy`; the record check of item 3 in `helmfile_deploy_test.py` | Item 3 |
    | Ownership patches, companion install, adoption apply | `companion-adoption`, `helmfile-runbook` | The phase 6 adoption |
    | Deployer role change and access check | `deployer-access` | Each run's **Verify the deployment identity's access** step; an administrator's `check --user` of both identities after the last role change, supplied by the maintainer |
    | Failed or pending release, rollback, StatefulSet repair, de-adoption | `release-phases`, `helmfile-runbook` | None; the maintainer decided not to require a production walk-through ([#74](https://github.com/jaegertracing/jaeger-demo/issues/74), recorded in the migration plan) |
@@ -1263,8 +1311,15 @@ sanitized, in the
 
    The rehearsals are the directories of `scripts/demo/rehearsals/`, run by the PR
    CI jobs on kind; the volume expansion script has a shell test instead. `helmfile-runbook` runs the marked blocks of the
-   [Helmfile adoption](cutover.md#helmfile-adoption) runbook verbatim; the
-   commands of this document are not under that mechanism. A procedure with
+   [Helmfile adoption](cutover.md#helmfile-adoption) runbook verbatim. Every bash
+   block of this document carries a marker of the same kind
+   (`scripts/demo/runbook_blocks.py`), and `make test` fails on a block without
+   one. The two blocks marked `rehearse`, the record checks of items 1 and 3, run
+   verbatim in `scripts/demo/helmfile_deploy_test.py` against records the engine
+   writes, with cases that must fail. Each other block is marked `not-rehearsed`
+   with the reason: it dispatches a workflow, reads GitHub or the public
+   endpoints, or needs the real charts. Those are proven by the production runs
+   in the table, not by a test. A procedure with
    neither a production run nor a walk-through is listed in the evidence as a
    known exception, and the maintainer decides whether it blocks. For the
    documentation itself, `make lint`, `make test` and `make validate` pass at the
@@ -1320,6 +1375,7 @@ first, then:
      ignores those two inputs. Dispatch an apply of all ten releases with the
      reviewed commit; helm-diff changes only the affected releases:
 
+     <!-- not-rehearsed: dispatches a workflow on GitHub; the helmfile-deploy rehearsal runs the reconcile on kind -->
      ```bash
      gh workflow run ci-deploy-demo.yml --repo jaegertracing/jaeger-demo --ref main \
        -f engine=helmfile -f expected_config_sha="$(git rev-parse origin/main)"

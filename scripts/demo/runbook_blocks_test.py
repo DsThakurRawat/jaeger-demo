@@ -45,6 +45,80 @@ def section_commands(pattern):
             for line in runbook_blocks.logical_lines(block.code) if re.search(pattern, line)]
 
 
+def release_blocks():
+    """The bash blocks of the whole release runbook."""
+    return [block for block in runbook_blocks.blocks(runbook_blocks.RELEASES.read_text(), None) if block.marker != "other"]
+
+
+class ReleaseBlocksTest(unittest.TestCase):
+    def test_every_bash_block_of_the_release_runbook_is_marked(self):
+        text = runbook_blocks.RELEASES.read_text()
+        self.assertEqual([], runbook_blocks.problems(text, runbook_blocks.RELEASE_STEPS, None))
+        self.assertEqual(set(runbook_blocks.RELEASE_STEPS), set(runbook_blocks.release_rehearsed()))
+        markers = [block.marker for block in release_blocks()]
+        self.assertGreaterEqual(len(markers), 16)
+        self.assertEqual({"rehearse", "not-rehearsed"}, set(markers))
+        # An id names one block across both documents, so a log line or a test name is unambiguous.
+        self.assertEqual(set(), set(runbook_blocks.RELEASE_STEPS) & set(rehearsal_steps()))
+
+    def test_the_whole_document_is_covered(self):
+        # With heading None a block of any section needs a marker.
+        text = document(("<!-- not-rehearsed: needs the cluster -->", "echo marked"))
+        found = runbook_blocks.problems(text, [], None)
+        self.assertEqual(2, len(found), found)
+        self.assertTrue(all("has no rehearse, not-rehearsed or session marker" in problem for problem in found), found)
+
+    def test_the_rehearsed_blocks_are_record_checks_that_reach_nothing(self):
+        # helmfile_deploy_test.py runs them without a cluster, GitHub or a network.
+        for key, code in runbook_blocks.release_rehearsed().items():
+            with self.subTest(block=key):
+                body = runbook_blocks.strict_body(code)
+                self.assertIsNotNone(body)
+                self.assertEqual([], runbook_blocks.unguarded(body))
+                self.assertIn('"${RUN_ID:?', body[0])
+                self.assertIn('"${RUN_ATTEMPT:?', body[0])
+                self.assertEqual('record="deploy-record-$RUN_ID-$RUN_ATTEMPT/deploy-record.json"', body[1])
+                for line in runbook_blocks.logical_lines("\n".join(body[1:])):
+                    self.assertRegex(line.strip(), r"^(record=|jq |echo |\.|and |\| )", line)
+                self.assertIsNone(re.search(r"\b(gh|kubectl|helm|helmfile|curl|python3)\b", code))
+
+    def test_the_download_names_the_artifact_the_workflow_uploads(self):
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["deploy"]["steps"]
+        upload, = [step for step in steps if step.get("name") == "Upload the deployment record"]
+        self.assertEqual("deploy-record-${{ github.run_id }}-${{ github.run_attempt }}", upload["with"]["name"])
+        downloading = [block for block in release_blocks() if "gh run download" in block.code]
+        self.assertEqual(2, len(downloading), [block.line for block in downloading])
+        for block in downloading:
+            with self.subTest(line=block.line):
+                self.assertEqual("not-rehearsed", block.marker)
+                # The artifact name carries the attempt, and the attempt is read from the run, never assumed.
+                self.assertRegex(block.code, r'deploy-record-\$\w+-\$attempt"')
+                self.assertRegex(block.code, r"--json [\w,]*\battempt\b")
+        shared = [block for block in downloading if "RUN_ID" in block.code]
+        self.assertEqual(1, len(shared))
+        self.assertIn('--name "deploy-record-$RUN_ID-$attempt" --dir "deploy-record-$RUN_ID-$attempt"',
+                      " ".join(runbook_blocks.logical_lines(shared[0].code)))
+
+    def test_dispatches_use_the_inputs_and_choices_of_their_workflow(self):
+        dispatches = [line for block in release_blocks() for line in runbook_blocks.logical_lines(block.code)
+                      if re.search(r"\bgh workflow run\b", line)]
+        self.assertEqual(5, len(dispatches), dispatches)
+        for line in dispatches:
+            with self.subTest(dispatch=line):
+                name = re.search(r"gh workflow run (\S+) --repo jaegertracing/jaeger-demo --ref main", line)[1]
+                inputs = yaml.safe_load((WORKFLOW.parent / name).read_text())[True]["workflow_dispatch"]["inputs"]
+                given = dict(re.findall(r"-f '?(\w+)=([^\s']+)", line))
+                self.assertTrue(given)
+                self.assertLessEqual(set(given), set(inputs))
+                for key, value in given.items():
+                    if "$" not in value and inputs[key].get("type") == "choice":
+                        self.assertIn(value, inputs[key]["options"], key)
+                if name == WORKFLOW.name:
+                    # A manual Helmfile run names its engine and the reviewed commit.
+                    self.assertEqual("helmfile", given["engine"])
+                    self.assertIn("expected_config_sha", given)
+
+
 class RunbookBlocksTest(unittest.TestCase):
     def test_the_runbook_and_the_rehearsal_agree(self):
         text = runbook_blocks.DOC.read_text()

@@ -1,13 +1,17 @@
 # Copyright (c) 2026 The Jaeger Authors.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read the bash blocks of the Helmfile adoption runbook in docs/cutover.md.
+"""Read the bash blocks of the Helmfile adoption runbook in docs/cutover.md and of docs/releases.md.
 
-Each bash block of the section carries a marker on the line before its opening fence:
+Each bash block of the adoption section, and of the whole release runbook, carries a marker on
+the line before its opening fence:
 
-- `<!-- rehearse: <id> -->`: the kind rehearsal (scripts/demo/rehearsals/helmfile-runbook) runs
-  it verbatim. It reads the blocks from the document at run time, so it holds no copy of them.
-- `<!-- not-rehearsed: <reason> -->`: kind cannot run it, for the reason given.
+- `<!-- rehearse: <id> -->`: a test runs it verbatim. For docs/cutover.md that is the kind
+  rehearsal (scripts/demo/rehearsals/helmfile-runbook). For docs/releases.md the rehearsed blocks
+  are checks of a deployment record, and scripts/demo/helmfile_deploy_test.py runs them against
+  records the engine writes (RELEASE_STEPS). Both read the blocks from the document at run time,
+  so neither holds a copy of them.
+- `<!-- not-rehearsed: <reason> -->`: no test can run it, for the reason given.
 - `<!-- session: <reason> -->`: it sets shell state (variables, umask, the pinned shell) in the
   operator's own shell and touches no cluster.
 
@@ -23,6 +27,10 @@ import re
 ROOT = Path(__file__).resolve().parents[2]
 DOC = ROOT / "docs/cutover.md"
 SECTION = "## Helmfile adoption"
+# The release runbook is covered whole: pass heading=None for it.
+RELEASES = ROOT / "docs/releases.md"
+# The rehearse ids of docs/releases.md, in the order helmfile_deploy_test.py runs them.
+RELEASE_STEPS = ("scheduled-record", "noop-record")
 FENCE = re.compile(r"^(\s*)```(\S*)\s*$")
 MARKER = re.compile(r"^\s*<!-- (rehearse|not-rehearsed|session): (.*?) -->\s*$")
 IDENTIFIER = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -30,7 +38,7 @@ STRICT_OPEN, STRICT_CLOSE = "bash -euo pipefail <<'EOF'", "EOF"
 # The variables the runbook documents. A block reads no other variable of the operator's shell.
 VARIABLES = frozenset({"REVIEWED_COMMIT", "ADMIN_KUBECONFIG", "ADMIN_CONTEXT", "MANUAL_USER_OCID",
                        "SCHEDULED_USER_OCID", "RECORD", "KUBECONFIG", "CONTEXT", "ns", "release", "REVISION",
-                       "RUN_ID", "RUN_ATTEMPT", "STEP", "FROM"})
+                       "RUN_ID", "RUN_ATTEMPT", "STEP", "FROM", "TO"})
 GUARD = re.compile(r"\$\{(\w+):[?=]")
 REFERENCE = re.compile(r"\$\{?([A-Za-z_]\w*)")
 # A command that reaches the cluster through the current kubeconfig.
@@ -59,8 +67,13 @@ Block = namedtuple("Block", "marker key code line")
 
 
 def section(text, heading=SECTION):
-    """The lines of the runbook section, from its heading to the next level-two heading."""
+    """The lines of the runbook section, from its heading to the next level-two heading.
+
+    heading None is the whole document.
+    """
     lines = text.splitlines()
+    if heading is None:
+        return 0, lines
     starts = [i for i, line in enumerate(lines) if line.rstrip() == heading]
     if len(starts) != 1:
         raise ValueError(f"Expected one {heading!r} heading, found {len(starts)}")
@@ -201,6 +214,15 @@ def problems(text, steps, heading=SECTION):
 def rehearsed(text=None, heading=SECTION):
     """{id: code} of the blocks the rehearsal runs, read from the runbook now."""
     text = DOC.read_text() if text is None else text
+    return marked(text, heading)
+
+
+def release_rehearsed():
+    """{id: code} of the record checks of docs/releases.md, read from the document now."""
+    return marked(RELEASES.read_text(), None)
+
+
+def marked(text, heading):
     result = {}
     for block in blocks(text, heading):
         if block.marker == "rehearse":

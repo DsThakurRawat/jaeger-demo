@@ -7,7 +7,9 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -21,6 +23,7 @@ import companion_values
 import deploy
 import helmfile_deploy as hd
 import release_phases
+import runbook_blocks
 import stack_health
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -810,6 +813,103 @@ class DriverTest(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "not at the pinned commit"):
             hd.prepare(self.root, run=run, locked_state=locked_state, head=lambda path: "0" * 40)
         dependencies.assert_not_called()
+
+    # ------------------------------------------------------------ the documented record checks
+
+    def recorded_run(self, cluster, run_id, **env):
+        """A digest-mode reconcile whose stack evidence comes from the production checks, with the
+        record placed where the release runbook's download block puts it. Returns the error or None."""
+        self.mode("digest")
+        self.digest_inputs()
+        certificates = {ns: {"items": [{"metadata": {"name": name}, "status": {"conditions": [
+            {"type": "Ready", "status": "True"}]}}]} for ns, name in hd.expected_certificates(ROOT)}
+
+        def read(args, **kwargs):
+            return done(args, json.dumps(certificates.get(str(args[2]), {"items": []})))
+
+        production = hd.ProductionChecks(ROOT, read, health=lambda stack, since=None: {"stack": stack},
+                                         trace=lambda *versions: None, binding=lambda: ("claim", "uid", "pv"),
+                                         sleep=lambda s: None)
+
+        class Evidence:
+            """The production checks without the running-image read, which needs live Pods."""
+
+            def prepare(self, stacks, images=None):
+                production.prepare(stacks)
+
+            def verify(self, stack, since=None):
+                return production.verify(stack, since)
+
+        error = None
+        with contextlib.redirect_stdout(io.StringIO()):
+            try:
+                self.reconcile(cluster, Evidence(), GITHUB_RUN_ID=run_id, **env)
+            except (RuntimeError, ValueError, subprocess.CalledProcessError) as caught:
+                error = caught
+        target = self.root / f"deploy-record-{run_id}-1"
+        target.mkdir()
+        shutil.copy(self.root / hd.RECORD, target / hd.RECORD)
+        return error
+
+    def release_block(self, key, **variables):
+        """Run one rehearsed block of docs/releases.md verbatim, read from the document now."""
+        code = runbook_blocks.release_rehearsed()[key]
+        env = {name: value for name, value in os.environ.items() if name not in runbook_blocks.VARIABLES}
+        return subprocess.run(["bash", "-c", code], cwd=self.root, env=dict(env, **variables), capture_output=True,
+                              text=True)
+
+    def test_the_documented_record_checks_accept_what_the_engine_records(self):
+        # docs/releases.md marks these two blocks rehearse; this is the test that runs them.
+        self.assertEqual(("scheduled-record", "noop-record"), runbook_blocks.RELEASE_STEPS)
+        ran = []
+
+        def block(key, passes, **variables):
+            result = self.release_block(key, **variables)
+            self.assertEqual(passes, result.returncode == 0, (key, variables, result.stdout, result.stderr))
+            ran.append(key)
+            return result.stdout
+
+        # A scheduled refresh whose new snapshot changed both Jaeger releases.
+        refresh = Cluster(changes={"default/jaeger", "jaeger/jaeger"})
+        self.assertIsNone(self.recorded_run(refresh, "101", GITHUB_EVENT_NAME="schedule", EXPECTED_CONFIG_SHA=""))
+        out = block("scheduled-record", True, RUN_ID="101", RUN_ATTEMPT="1")
+        self.assertIn("default/jaeger\t4\t5\ttrue\n", out)
+        self.assertIn("default/prometheus\t4\t4\tfalse\n", out)
+        self.assertIn("Accepted on attempt 1 of run 101\n", out)
+        # It changed releases, so it is no no-op; another run ID or no attempt does not pass.
+        block("noop-record", False, RUN_ID="101", RUN_ATTEMPT="1")
+        block("scheduled-record", False, RUN_ID="102", RUN_ATTEMPT="1")
+        block("scheduled-record", False, RUN_ID="101", RUN_ATTEMPT="")
+        block("scheduled-record", False, RUN_ID="101", RUN_ATTEMPT="2")
+
+        # A manual apply that changed nothing.
+        self.assertIsNone(self.recorded_run(Cluster(), "201"))
+        out = block("noop-record", True, RUN_ID="201", RUN_ATTEMPT="1")
+        self.assertIn(f"oci\tjaeger\t{'1' * 40}\t{DIGEST}\n", out)
+        # The check's own `true`, then one row per image of the two stacks.
+        self.assertEqual(5, len(out.strip().splitlines()), out)
+        # A manual run is not the scheduled refresh.
+        block("scheduled-record", False, RUN_ID="201", RUN_ATTEMPT="1")
+
+        # A failed run's record passes neither check.
+        failed = Cluster(changes={"default/jaeger"})
+        failed.failing.add("default/jaeger")
+        self.assertIsNotNone(self.recorded_run(failed, "301", GITHUB_EVENT_NAME="schedule", EXPECTED_CONFIG_SHA=""))
+        self.assertEqual("failed", json.loads((self.root / "deploy-record-301-1" / hd.RECORD).read_text())["outcome"])
+        block("scheduled-record", False, RUN_ID="301", RUN_ATTEMPT="1")
+        block("noop-record", False, RUN_ID="301", RUN_ATTEMPT="1")
+        self.assertEqual(set(runbook_blocks.RELEASE_STEPS), set(ran))
+
+    def test_the_no_op_check_needs_the_data_claim_evidence(self):
+        # A record whose OTel checks did not compare the data claim is not accepted as the no-op.
+        self.assertIsNone(self.recorded_run(Cluster(), "401"))
+        path = self.root / "deploy-record-401-1" / hd.RECORD
+        record = json.loads(path.read_text())
+        self.assertIs(True, record["checks"]["otel"]["openSearchDataBindingUnchanged"])
+        self.assertEqual(0, self.release_block("noop-record", RUN_ID="401", RUN_ATTEMPT="1").returncode)
+        del record["checks"]["otel"]["openSearchDataBindingUnchanged"]
+        path.write_text(json.dumps(record))
+        self.assertNotEqual(0, self.release_block("noop-record", RUN_ID="401", RUN_ATTEMPT="1").returncode)
 
     # ------------------------------------------------------------ production checks
 
