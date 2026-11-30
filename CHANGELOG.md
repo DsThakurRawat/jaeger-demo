@@ -24,6 +24,12 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
 
 ### Changed
 
+- `docs/MIGRATION.md` records the maintainer's decision to close the runbook
+  issue without a production walk-through of the recovery, rollback,
+  StatefulSet repair and de-adoption steps, which have run only in the kind
+  rehearsal, and ticks the four phase 5 exit criteria
+  ([#198](https://github.com/jaegertracing/jaeger-demo/pull/198),
+  fixes [#74](https://github.com/jaegertracing/jaeger-demo/issues/74)).
 - GitHub now deletes a merged PR's head branch in this repository, and
   CONTRIBUTING says so. Branches on forks and local branches are not deleted
   ([#197](https://github.com/jaegertracing/jaeger-demo/pull/197),
