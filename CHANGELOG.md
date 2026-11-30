@@ -31,6 +31,13 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
   endpoints, and leaves the sign-off to the maintainer
   ([#205](https://github.com/jaegertracing/jaeger-demo/pull/205),
   refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
+- The runbooks gain an operations reference: the last-known-good deployment and
+  how to return to it, which image a run selects for each tag input, how to
+  rotate or revoke an identity's API key and the Slack webhooks, the labels and
+  order of the ten releases, how to investigate drift after adoption, and a
+  table of failures seen on the hosted demo with their causes
+  ([#211](https://github.com/jaegertracing/jaeger-demo/pull/211),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
 
 ### Changed
 

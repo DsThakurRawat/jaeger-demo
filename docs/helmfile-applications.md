@@ -15,6 +15,34 @@
 
 The chart pins match the extracted deployment scripts. Helmfile installs only archives whose SHA-256 equals `scripts/demo/chart-archives.lock.json`: `python3 scripts/demo/chart_archives.py state .tools/chart-archives` derives the ignored `.helmfile-locked.yaml` from `helmfile.yaml`, replacing only each repository `chart:` with the verified local archive and dropping `repositories:`. Use `-f .helmfile-locked.yaml` to render or apply the locked charts; an archive with another digest is refused and deleted. Both Jaeger releases use the Git revision declared in `scripts/demo/jaeger-chart.sh`, plus its chart's locked dependencies. The state reads the existing Jaeger config and UI files with Helm's `--set-file` handling. Both Jaeger releases retain atomic upgrades. OpenSearch and Dashboards retain their non-atomic upgrade behavior and existing namespace and storage settings.
 
+## Labels, selectors and order
+
+Each release carries a `stack` and a `component` label, and `needs` orders the
+applications within a stack:
+
+| Release | `stack` | `component` | `needs` |
+| --- | --- | --- | --- |
+| `default/prometheus` | `oci` | `monitoring` | None |
+| `default/jaeger` | `oci` | `jaeger` | `default/prometheus` |
+| `opensearch/opensearch` | `otel` | `opensearch` | None |
+| `opensearch/opensearch-dashboards` | `otel` | `opensearch` | `opensearch/opensearch` |
+| `jaeger/jaeger` | `otel` | `jaeger` | `opensearch/opensearch` |
+| `otel-demo/otel-demo` | `otel` | `otel-demo` | `jaeger/jaeger` |
+| `demo-resources` in `default` | `oci` | `demo-resources` | None |
+| `demo-resources` in `jaeger`, `opensearch`, `otel-demo` | `otel` | `demo-resources` | None |
+
+The first six are in `helmfile.yaml`, the companions in
+`helmfile-resources.yaml.gotmpl`. `scripts/demo/helmfile_selection.py --stack <stack>
+--component <component>` prints a component's releases with their prerequisites in
+dependency order, and the matching `--selector stack=<stack>,component=<component>`
+with `--include-transitive-needs` renders them, as below. A selection is for
+rendering and review. A deployment does not take one: every run of the Helmfile
+engine applies all ten releases, the OCI stack first and each stack's companions
+after its applications, and helm-diff decides which ones change
+([what a Helmfile run does](releases.md#what-a-helmfile-run-does);
+[#206](https://github.com/jaegertracing/jaeger-demo/issues/206) records the
+decision on component-scoped deployments).
+
 ## Render a component
 
 Run the following from the repository root with the pinned tools on `PATH`, a private Helm cache and an empty kubeconfig. Preparing charts requires access to public chart repositories.
@@ -126,6 +154,32 @@ Normalization drops `status`, the server-managed metadata (`uid`, `resourceVersi
 | `hook-deleted` | A rendered Helm hook with the `hook-succeeded` delete policy that is absent, as Helm leaves it after a successful run |
 
 Anything else is unexplained, including foreign, partial or missing Helm ownership, an unknown field, a selector, a finalizer or owner reference, a terminating object, and any ConfigMap or Secret content. A new reason needs a reviewed change to `REASONS` and its tests.
+
+### Investigating drift after adoption
+
+Run the report again when a no-op apply reports a change that no merge explains,
+after a manual change to the cluster, and before automation resumes after an
+incident ([incidents and escalation](cutover.md#incidents-and-escalation)). Run
+it as the deployer identity from the
+[operator shell](cutover.md#operator-shell), at the commit `main` deploys.
+
+- After adoption every object is `identical` or `explained`, and none is
+  `companion-unadopted`.
+- For an `unexplained` object, read its `unexplainedFields`, then find who wrote
+  those fields with `kubectl get <kind> <name> -n <namespace> --show-managed-fields
+  -o json`. That output holds field values, so keep it out of issues, pull
+  requests and logs.
+- Resolve it one of three ways. Change the values in a reviewed pull request so
+  that the render matches what should run. Or have an administrator remove a
+  manual change with an approved patch. Or, only for a field that a controller or
+  the API server writes, add a reason code with its tests.
+- A `missing` object is one the render expects and the cluster lacks. Do not
+  recreate it by hand, and do not expect the next apply to: helm-diff compares
+  the render with the release's stored manifest, not with the live objects, so a
+  release whose stored manifest still lists the object can show no change and be
+  skipped. Explain the absence first. The repair is a separately approved action
+  on the affected release, followed by another report that finds nothing
+  missing.
 
 `scripts/demo/live_drift_test.py` runs the comparison without credentials against the sanitized fixture in `scripts/demo/testdata/live-drift`: `rendered.yaml` holds rendered objects by release, `live.yaml` holds live objects by identity (`null` for a 404) and `expected.yaml` holds each identity's class, reasons and unexplained fields. Every UID, address and secret in it is fake.
 
