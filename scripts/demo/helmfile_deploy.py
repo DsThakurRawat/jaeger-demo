@@ -82,8 +82,24 @@ HELM_OVERRIDES = ("HELM_KUBECONTEXT", "HELM_NAMESPACE", "HELM_KUBETOKEN", "HELM_
 # Every release runs alone, upgrades in place and never installs or creates a namespace. Values
 # come only from the state, so --reset-values drops anything an earlier writer set by hand. There
 # is no global --rollback-on-failure: each release's own atomic setting applies.
-FLAGS = ["--concurrency", "1", "--reset-values", "--sync-args=--install=false --create-namespace=false",
-         "--diff-args=--allow-unreleased=false", "--suppress-secrets", "--suppress-diff"]
+SYNC_ARGS = "--install=false --create-namespace=false"
+# The deploy scripts created the supplemental objects with kubectl apply, so the field manager
+# kubectl-client-side-apply owns their fields. A companion release is stored with server-side
+# apply, where changing a field another manager owns is a conflict unless it is forced: the first
+# changed generator image failed every run that way (#222). The reviewed manifest is the whole
+# desired state of these objects, so a companion upgrade forces the conflict and Helm takes
+# ownership of each field it sets. It names --server-side=true, the method the first install
+# stores, because Helm rejects --force-conflicts when its default, auto, resolves to client-side
+# apply. An application release keeps Helm's defaults.
+COMPANION_SYNC_ARGS = SYNC_ARGS + " --server-side=true --force-conflicts"
+
+
+def flags(kind):
+    sync = COMPANION_SYNC_ARGS if kind == "companion" else SYNC_ARGS
+    return ["--concurrency", "1", "--reset-values", "--sync-args=" + sync,
+            "--diff-args=--allow-unreleased=false", "--suppress-secrets", "--suppress-diff"]
+
+
 WORKLOADS = {"jaeger": "jaeger", "hotrod": "jaeger-hotrod"}
 GENERATOR = {"oci": "default", "otel": "jaeger"}
 OCI_ROLLOUTS = (("default", "deployment", "jaeger"), ("default", "deployment", "jaeger-hotrod"),
@@ -451,14 +467,19 @@ def resolve_values(mode, root, head, run, live_images, env):
 
 # ---------------------------------------------------------------- Helm state
 
-def helmfile_command(root, row, method, values, companions):
+def release_command(root, row, method, values, companions):
+    """The Helmfile command that selects one release, without the flags of a write."""
     ns, name = row["id"].split("/")
     if row["kind"] == "companion":
         state, state_values = Path(root) / COMPANIONS, companions
     else:
         state, state_values = Path(root) / APPLICATIONS, values
     return ["helmfile", "-f", state, "--state-values-file", state_values, "-l", f"namespace={ns},name={name}",
-            "--skip-deps", method, *FLAGS]
+            "--skip-deps", method]
+
+
+def helmfile_command(root, row, method, values, companions):
+    return release_command(root, row, method, values, companions) + flags(row["kind"])
 
 
 def history(run, key):
@@ -530,7 +551,7 @@ def live_diff_gate(run, root, rows, values, companions):
     values, stays out of the log: only the exit status counts.
     """
     for row in rows:
-        command = helmfile_command(root, row, "diff", values, companions)[:-len(FLAGS)]
+        command = release_command(root, row, "diff", values, companions)
         command += ["--concurrency", "1", "--reset-values", "--diff-args=--allow-unreleased=false",
                     "--suppress-secrets", "--detailed-exitcode"]
         code = run(command, check=False, capture=True, cwd=root).returncode
@@ -932,7 +953,7 @@ def diff(env, root=ROOT, run=run_command, live_images=None, verify_charts=verify
     (work / COMPANION_VALUES).write_text(json.dumps(companion_values.source_values(root), indent=2, sort_keys=True))
     results = {}
     for row in release_rows(root):
-        command = helmfile_command(root, row, "diff", values, work / COMPANION_VALUES)[:-len(FLAGS)]
+        command = release_command(root, row, "diff", values, work / COMPANION_VALUES)
         command += ["--concurrency", "1", "--reset-values", "--diff-args=--allow-unreleased=false",
                     "--suppress-secrets", "--detailed-exitcode", "--context", "3"]
         code = run(command, check=False, cwd=root).returncode

@@ -81,6 +81,15 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
   ([#195](https://github.com/jaegertracing/jaeger-demo/pull/195),
   refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
 
+### Fixed
+
+- The Helmfile engine upgrades a `demo-resources` companion release with
+  `--server-side=true --force-conflicts`. The scripts' `kubectl apply` still owns the fields of the
+  adopted objects, so the first change to one fails as a server-side apply
+  conflict and leaves the release `failed`, and every later run retries it and
+  stops at the same conflict. Application releases are not forced ([#223](https://github.com/jaegertracing/jaeger-demo/pull/223),
+  refs [#222](https://github.com/jaegertracing/jaeger-demo/issues/222)).
+
 ## 2026-11-29
 
 ### Added

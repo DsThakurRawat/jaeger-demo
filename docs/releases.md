@@ -877,7 +877,14 @@ the pinned tools for every Helm and Helmfile call:
    ```
 
    A companion uses `-f helmfile-resources.yaml.gotmpl` with the values of
-   `companion_values.py`. A `deployed` release is applied, so an empty diff changes
+   `companion_values.py`, and adds `--server-side=true --force-conflicts` to its
+   `--sync-args`. The
+   deploy scripts created the supplemental objects with `kubectl apply`, so the
+   field manager `kubectl-client-side-apply` owns their fields, and a companion
+   release is stored with server-side apply, where changing a field another
+   manager owns is a conflict. The companion's reviewed manifest is the whole
+   desired state of those objects, so Helm takes each field it sets
+   ([#222](https://github.com/jaegertracing/jaeger-demo/issues/222)). The six application releases are not forced. A `deployed` release is applied, so an empty diff changes
    nothing; a `failed` one is synced, even with an empty diff. Each release must be
    `deployed` afterwards, or the run fails there. There is no global
    `--rollback-on-failure`: Helmfile passes it to Helm only for the two Jaeger
@@ -968,6 +975,23 @@ deployer kubeconfig the runbook writes
 
 ### When a Helmfile run fails
 
+- **A release fails with `Apply failed with N conflict: conflict with "<manager>"`**:
+  the release is stored with server-side apply, and another field manager owns a
+  field that the upgrade changes. The object with the conflict is not changed;
+  objects that Helm applied before it in the same upgrade can be. What the
+  release is left as depends on the release. `default/jaeger` and `jaeger/jaeger`
+  set `atomic: true`, so Helm rolls the failed upgrade back, and after a
+  successful rollback the latest revision is `deployed`, a copy of the previous
+  one, with the failed revision below it. Every other release is left `failed`.
+  Read `helm history <release> -n <namespace>` before choosing a recovery step
+  ([recover a failed release](cutover.md#recover-a-failed-release)). The engine
+  forces such a conflict when it applies or syncs a companion release, so from a
+  run this names an application release: find what set the field before changing
+  anything. A first companion install and a `helm rollback` from the runbook are
+  not forced, so a companion can still show it there. The first changed field of an adopted companion object failed this
+  way until [#222](https://github.com/jaegertracing/jaeger-demo/issues/222), with `kubectl-client-side-apply` as the manager. Helm owns what
+  it sets on those objects, but a field a companion manifest later stops setting
+  stays on the object while `kubectl-client-side-apply` still owns it.
 - **Refused** (the record's `outcome`): nothing was written. Fix the input or the
   state the error names. A release in a `pending-*` or `unknown` state, or a
   missing application release, needs an operator before any run continues

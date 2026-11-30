@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import companion_ownership
 import deployer_access
+import helmfile_deploy
 import release_phases
 from companion_values import ROOT, source_values
 
@@ -205,13 +206,13 @@ def exercise(cfg, context):
         return subprocess.run(helm + release_phases.install_args(ns, archive, inputs), capture_output=True, text=True)
 
     def apply(ns):
-        # Native Helmfile on one existing companion release. For an absent release the diff fails
-        # first (--allow-unreleased=false), and --install=false keeps Helmfile's upgrade --install
-        # from installing one.
+        # Native Helmfile on one existing companion release, with the sync arguments the engine
+        # gives a companion. For an absent release the diff fails first (--allow-unreleased=false),
+        # and --install=false keeps Helmfile's upgrade --install from installing one.
         return subprocess.run(["helmfile", "--kubeconfig", str(deployer), "--kube-context", context,
                                "-f", str(ROOT / "helmfile-resources.yaml.gotmpl"), "--state-values-file", str(state_values),
                                "-l", "namespace=" + ns, "--skip-deps", "apply", "--concurrency", "1", "--reset-values",
-                               "--sync-args=--install=false --rollback-on-failure=false --create-namespace=false",
+                               "--sync-args=" + helmfile_deploy.COMPANION_SYNC_ARGS + " --rollback-on-failure=false",
                                "--diff-args=--allow-unreleased=false", "--suppress-secrets"],
                               capture_output=True, text=True)
 
