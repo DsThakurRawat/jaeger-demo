@@ -117,8 +117,10 @@ class TraceGeneratorTest(unittest.TestCase):
         proc = subprocess.Popen([sys.executable, str(SCRIPT)], env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
+            # The generator prints each error line after the response returns,
+            # so wait for a fourth request: by then the third line is out.
             deadline = time.monotonic() + 15
-            while len(hits) < 3 and time.monotonic() < deadline:
+            while len(hits) < 4 and time.monotonic() < deadline:
                 time.sleep(0.1)
             alive = proc.poll() is None
         finally:
@@ -130,7 +132,7 @@ class TraceGeneratorTest(unittest.TestCase):
         # requests did not, and the loop must log and keep dispatching.
         self.assertTrue(alive)
         self.assertEqual("", err)
-        self.assertGreaterEqual(len(hits), 3)
+        self.assertGreaterEqual(len(hits), 4)
         errors = [line for line in out.splitlines() if "Error: HTTP Error 500" in line]
         self.assertGreaterEqual(len(errors), 3)
 
