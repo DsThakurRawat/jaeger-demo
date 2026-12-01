@@ -29,6 +29,8 @@ python3 scripts/demo/companion_ownership.py --kubeconfig "$KUBECONFIG" --context
 
 Apply a reviewed plan with `scripts/demo/apply-ownership-patches.sh`, which records each applied patch and needs only `patch` on the named objects, and reverse that record with the planner's `--de-adopt` option, through the same kubeconfig. The exact commands, one namespace at a time and in the adoption order, are in [Apply the ownership patches](cutover.md#apply-the-ownership-patches) and [De-adopt companion releases](cutover.md#de-adopt-companion-releases); the [runbook rehearsal](cutover.md#how-the-commands-run-and-how-they-are-rehearsed) runs them verbatim as a user bound to the deployer role.
 
+The ownership patches add Helm's labels and annotations only. The field manager `kubectl-client-side-apply` still owns the fields that the scripts' `kubectl apply` set, and the companion releases are stored with server-side apply, so the engine upgrades a companion with `--server-side=true --force-conflicts`: Helm takes each field its manifest sets ([#222](https://github.com/jaegertracing/jaeger-demo/issues/222), [what a Helmfile run does](releases.md#what-a-helmfile-run-does)). The first install is not forced, because it must find every object exactly as it renders it. A field a manifest later stops setting stays on the object while that manager owns it.
+
 Review this ownership plan alongside the adoption render before applying the ownership patches. The production decision also requires full configuration and live-state comparison, including chart inputs, Services, pod templates and rollback state. Keep raw production inventory and release data in private storage.
 
 ## Rehearse in a fresh local cluster

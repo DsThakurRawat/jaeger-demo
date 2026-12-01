@@ -83,7 +83,7 @@ It is access the role already grants: no rule changes.
 | `helm list -n <namespace> --max 0 -o json` | `release_phases.list_args` | both | list | Helm lists a namespace's release records by label, one namespace at a time |
 | `helm history <release> -n <namespace> --max 1 -o json` | the `read_status` callback of `release_phases.selected_statuses` | both | list | Reads one release's records when the listing omits it |
 | `helm diff upgrade --allow-unreleased=false --suppress-secrets` | `helmfile apply`, helm-diff 3.15.15 | both | list, get | Reads the stored manifest and hooks; its render runs the charts' `lookup` of a Secret |
-| `helmfile apply` or `sync` with `--install=false --reset-values` (Helm's default `--server-side=auto`) | the `reconcile` callback of `release_phases.run` | both | list, get, create, update, delete | Writes the new revision, marks the previous one superseded, reads a revision by name to roll back on failure, and deletes revisions beyond `historyMax` (10) |
+| `helmfile apply` or `sync` with `--install=false --reset-values` (Helm's default `--server-side=auto`; a companion release adds `--server-side=true --force-conflicts`) | the `reconcile` callback of `release_phases.run` | both | list, get, create, update, delete | Writes the new revision, marks the previous one superseded, reads a revision by name to roll back on failure, and deletes revisions beyond `historyMax` (10) |
 | `helm install demo-resources` with `--server-side=true --wait=legacy --create-namespace=false` | `release_phases.install_args` | manual | list, create, update | Checks that the name is unused, writes revision 1 and records its status |
 
 What the rows rest on, from Helm 4.3.2 and helm-diff 3.15.15:
@@ -100,8 +100,9 @@ What the rows rest on, from Helm 4.3.2 and helm-diff 3.15.15:
   with a refusal; the `deployer-access` CI job runs `helmfile diff` on the
   monitoring release as the scheduled identity
   ([tested against a real API server](#tested-against-a-real-api-server)).
-- **Apply method.** Neither `helmfile.yaml` nor the Helmfile path passes
-  `--server-side` to an upgrade, so Helm 4.3.2 uses its default `auto`: each
+- **Apply method.** For the six application releases neither `helmfile.yaml` nor
+  the Helmfile path passes `--server-side` to an upgrade, so Helm 4.3.2 uses its
+  default `auto`: each
   release keeps the apply method its last revision was stored with, and the
   releases the scripts upgraded may hold either. Both read the live object first.
   Client-side apply then changes an existing object with a strategic merge or merge
@@ -110,7 +111,10 @@ What the rows rest on, from Helm 4.3.2 and helm-diff 3.15.15:
   object, also as `create`. `APPLY_METHODS` in `deployer_access.py` records this,
   and the object verbs cover both methods: get and patch on every object, and
   create in the release namespaces. Only the first companion install passes
-  `--server-side=true`, from `install_args()`. Helm writes its release records with
+  `--server-side=true`, from `install_args()`. A companion upgrade passes
+  `--server-side=true --force-conflicts` ([#222](https://github.com/jaegertracing/jaeger-demo/issues/222)): that is the same apply patch with
+  its `force` parameter set, and it needs no further verb. It names the apply
+  method because Helm rejects `--force-conflicts` with client-side apply. Helm writes its release records with
   plain create, update and delete; it never patches them.
 - **First companion install.** Besides the records, Helm reads each object it
   would create, to refuse one that exists without this release's ownership, then

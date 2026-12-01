@@ -49,6 +49,17 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
 
 ### Changed
 
+- `docs/MIGRATION.md` records the apply that deployed the companion conflict fix
+  and moved `default/demo-resources` from `failed` to `deployed`, with the
+  generator images read from the cluster afterwards
+  ([#226](https://github.com/jaegertracing/jaeger-demo/pull/226),
+  refs [#222](https://github.com/jaegertracing/jaeger-demo/issues/222)).
+- Both trace generator Deployments name their image `docker.io/library/python`
+  instead of the short name `python`, with the same tag and digest, so the pull
+  does not depend on how a node resolves short names. A test now requires every
+  image in the supplemental manifests to name its registry
+  ([#225](https://github.com/jaegertracing/jaeger-demo/pull/225),
+  refs [#224](https://github.com/jaegertracing/jaeger-demo/issues/224)).
 - The two hosted HotROD trace generators are one parameterized standard-library
   script, `examples/trace-generator/generate_traces.py`, so the pods no longer
   install `requests` at startup. Each stack keeps its target URL and request
@@ -89,6 +100,15 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
   disk alerts and a delivery test to `#jaeger-operations` on the 93.9.0 chart
   ([#195](https://github.com/jaegertracing/jaeger-demo/pull/195),
   refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
+
+### Fixed
+
+- The Helmfile engine upgrades a `demo-resources` companion release with
+  `--server-side=true --force-conflicts`. The scripts' `kubectl apply` still owns the fields of the
+  adopted objects, so the first change to one fails as a server-side apply
+  conflict and leaves the release `failed`, and every later run retries it and
+  stops at the same conflict. Application releases are not forced ([#223](https://github.com/jaegertracing/jaeger-demo/pull/223),
+  refs [#222](https://github.com/jaegertracing/jaeger-demo/issues/222)).
 
 ## 2026-11-29
 

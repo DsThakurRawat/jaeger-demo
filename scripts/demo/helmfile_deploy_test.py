@@ -277,6 +277,25 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(self.root / "helmfile-resources.yaml.gotmpl", companion[2])
         self.assertEqual("/v/companions.json", companion[4])
         self.assertIn("sync", companion)
+        # A companion holds objects that kubectl apply created, so its upgrade forces the server-side
+        # apply conflict with that field manager (#222). Only a companion does, on apply and on sync.
+        for method in ("apply", "sync"):
+            for kind, release in (("companion", "default/demo-resources"), ("application", "default/jaeger")):
+                command = hd.helmfile_command(self.root, {"id": release, "kind": kind}, method, "/v/i.json", "/v/c.json")
+                sync, = [arg for arg in command if str(arg).startswith("--sync-args=")]
+                self.assertEqual("--sync-args=--install=false --create-namespace=false"
+                                 + (" --server-side=true --force-conflicts" if kind == "companion" else ""), sync)
+        # The first install is not forced: it must find the objects exactly as it renders them. It
+        # stores the release with server-side apply, the method a forced upgrade then names: Helm
+        # rejects --force-conflicts with client-side apply.
+        install = release_phases.install_args("default", "chart", "values.json")
+        self.assertNotIn("--force-conflicts", install)
+        self.assertIn("--server-side=true", install)
+        # A read-only diff carries no flag of a write.
+        diff = hd.release_command(self.root, {"id": "default/demo-resources", "kind": "companion"}, "diff",
+                                     "/v/i.json", "/v/c.json")
+        self.assertEqual("diff", diff[-1])
+        self.assertFalse([arg for arg in diff if "sync-args" in str(arg) or "force" in str(arg)])
         for command in (application, companion):
             text = " ".join(map(str, command))
             self.assertNotIn("rollback-on-failure", text)

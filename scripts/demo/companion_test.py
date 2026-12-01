@@ -50,6 +50,25 @@ class CompanionTest(unittest.TestCase):
                             self.assertEqual(obj["data"][path.split("/")[-1]].encode(), (ROOT / "examples" / path).read_bytes())
                 self.assertFalse(wanted)
 
+    def test_every_supplemental_image_names_its_registry(self):
+        # The OKE 1.37 node's container runtime enforces short-name mode and refused the short
+        # name postgres:18.4 (#85). A full name does not depend on how a node resolves a short
+        # one (#224).
+        images = []
+        for ns, values in source_values()["companions"].items():
+            for obj in values["objects"]:
+                pod = obj.get("spec", {}).get("template", {}).get("spec", {})
+                for container in pod.get("initContainers", []) + pod.get("containers", []):
+                    images.append((ns, obj["metadata"]["name"], container["image"]))
+        # Both generators are checked; a new workload in these manifests is checked with them.
+        self.assertLessEqual({("default", "trace-generator"), ("jaeger", "trace-generator")},
+                             {(ns, name) for ns, name, _ in images})
+        for ns, name, image in images:
+            with self.subTest(namespace=ns, workload=name):
+                registry, _, repository = image.partition("/")
+                self.assertTrue(repository and ("." in registry or ":" in registry or registry == "localhost"),
+                                f"{image} names no registry; write it in full, for example docker.io/library/python")
+
     def test_chart_fails_closed_on_unknown_missing_duplicate_and_foreign_objects(self):
         objects = source_values()["companions"]["opensearch"]["objects"]
         mutations = [
