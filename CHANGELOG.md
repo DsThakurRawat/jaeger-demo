@@ -20,6 +20,16 @@ Jaeger and HotROD product changes are recorded in the
 [core changelog](https://github.com/jaegertracing/jaeger/blob/main/CHANGELOG.md).
 Earlier hosted-demo history is in core up to the extraction cutoff below.
 
+## 2026-12-01
+
+### Changed
+
+- `docs/MIGRATION.md` records the December 1 scheduled run, the first to succeed
+  since the kube-prometheus-stack 93.9.0 bump and the companion conflict fix, and
+  the start of the observation window
+  ([#229](https://github.com/jaegertracing/jaeger-demo/pull/229),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
+
 ## 2026-11-30
 
 ### Added
