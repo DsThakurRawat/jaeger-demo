@@ -20,6 +20,16 @@ Jaeger and HotROD product changes are recorded in the
 [core changelog](https://github.com/jaegertracing/jaeger/blob/main/CHANGELOG.md).
 Earlier hosted-demo history is in core up to the extraction cutoff below.
 
+## 2026-12-03
+
+### Changed
+
+- `docs/MIGRATION.md` records the 24-hour observation window of phase 7, from the
+  end of the December 1 scheduled run to December 2, and the scheduled runs of
+  December 2 and 3
+  ([#237](https://github.com/jaegertracing/jaeger-demo/pull/237),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
+
 ## 2026-12-01
 
 ### Changed
