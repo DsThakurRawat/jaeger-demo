@@ -24,6 +24,11 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
 
 ### Changed
 
+- `docs/MIGRATION.md` collects the phase 7 evidence for each item of the final
+  acceptance checklist in one acceptance packet, with the exceptions left for the
+  maintainer to decide
+  ([#238](https://github.com/jaegertracing/jaeger-demo/pull/238),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
 - `docs/MIGRATION.md` records the 24-hour observation window of phase 7, from the
   end of the December 1 scheduled run to December 2, and the scheduled runs of
   December 2 and 3
