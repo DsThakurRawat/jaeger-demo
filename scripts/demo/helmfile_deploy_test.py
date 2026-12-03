@@ -69,6 +69,8 @@ class Cluster:
             else:
                 self.releases[key]["status"] = status
         self.changes, self.state, self.calls = set(changes), state, []
+        # The key names of the Secrets an administrator created outside the releases.
+        self.secrets = {("jaeger", "jaeger-opensearch-credentials"): ["password"]}
         # The allowlisted companion objects, adopted by the reviewed ownership patches.
         self.objects = {(ns, kind, name): companion_object(ns, kind, name)
                         for ns, kinds in ALLOWLIST.items() for kind, names in kinds.items() for name in names}
@@ -118,6 +120,9 @@ class Cluster:
             return done(args)
         if args[:6] == ["kubectl", "-n", "default", "get", "configmap", deploy.STATE]:
             return done(args, json.dumps({"data": {}}) if self.state else "")
+        if args[:2] == ["kubectl", "-n"] and args[3:5] == ["get", "secret"]:
+            assert args[6:] == ["--ignore-not-found", "-o", hd.KEY_NAMES], args
+            return done(args, "".join(key + "\n" for key in self.secrets.get((args[2], args[5]), [])))
         if args[0] == "kubectl" and args[3] == "get" and args[4] in RESOURCES:
             live = self.objects.get((args[2], RESOURCES[args[4]], args[5]))
             return done(args, json.dumps(live) if live else "")
@@ -354,6 +359,35 @@ class DriverTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "existing jaeger-demo-deployment-revisions"):
             self.reconcile(cluster)
         self.assertEqual([], cluster.writes())
+
+    def test_a_missing_referenced_secret_refuses_before_any_write(self):
+        for label, keys in (("absent", None), ("without its key", ["other"])):
+            cluster = Cluster(changes=APPLICATIONS)
+            if keys is None:
+                del cluster.secrets[("jaeger", "jaeger-opensearch-credentials")]
+            else:
+                cluster.secrets[("jaeger", "jaeger-opensearch-credentials")] = keys
+            with self.subTest(label), self.assertRaisesRegex(
+                    ValueError, "Secret jaeger/jaeger-opensearch-credentials is missing or has no value for the key password"):
+                self.reconcile(cluster)
+            self.assertEqual([], cluster.writes())
+            self.assertEqual("refused", self.record()["outcome"])
+
+    def test_the_secret_check_asks_for_key_names_only(self):
+        cluster = Cluster()
+        self.reconcile(cluster)
+        reads = [c for c in cluster.calls if c[:2] == ["kubectl", "-n"] and c[3:5] == ["get", "secret"]]
+        self.assertEqual([["kubectl", "-n", "jaeger", "get", "secret", "jaeger-opensearch-credentials",
+                           "--ignore-not-found", "-o", hd.KEY_NAMES]], reads)
+        self.assertNotIn("json", hd.KEY_NAMES)
+        # The template tests each value for emptiness and prints key names only.
+        self.assertEqual('go-template={{range $key, $value := .data}}{{if $value}}{{$key}}{{"\\n"}}{{end}}{{end}}', hd.KEY_NAMES)
+        self.assertEqual({"jaeger/jaeger"}, set(hd.REQUIRED_SECRETS))
+
+    def test_a_companion_install_reads_no_referenced_secret(self):
+        cluster = Cluster(statuses={"default/demo-resources": None})
+        self.reconcile(cluster, HELMFILE_OPERATION="install-companion", COMPANION_NAMESPACE="default")
+        self.assertEqual([], [c for c in cluster.calls if "secret" in c])
 
     # ------------------------------------------------------------ images
 

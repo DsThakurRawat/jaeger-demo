@@ -86,8 +86,6 @@ releases:
         storage:
           type: elasticsearch
           elasticsearch:
-            anonymous: true
-            usePassword: false
             host: opensearch-cluster-single.opensearch.svc.cluster.local
             port: 9200
       - helmfile/jaeger-images.yaml.gotmpl

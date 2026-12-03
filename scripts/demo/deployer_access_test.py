@@ -138,6 +138,20 @@ class DeployerAccessTests(unittest.TestCase):
                 rows = d.helmfile_requests(identity)
                 self.assertLessEqual({r for requests in rows.values() for r in requests}, set(d.required(identity, path)))
 
+    def test_the_secrets_the_engine_reads_by_name_are_required_and_granted(self):
+        import helmfile_deploy
+        engine = {(release.split("/")[0], name) for release, secrets in helmfile_deploy.REQUIRED_SECRETS.items()
+                  for name, _keys in secrets}
+        self.assertEqual(engine, set(d.NAMED_SECRET_READS))
+        requests = d.named_secret_requests()
+        self.assertEqual([("jaeger", "", "secrets", "get", "jaeger-opensearch-credentials")], [tuple(r) for r in requests])
+        for identity in d.IDENTITIES:
+            self.assertLessEqual(set(requests), set(d.required(identity)))
+            self.assertEqual([], [r for r in requests if not d.allowed(identity, r, ROLES)])
+            self.assertEqual([], d.unexplained(identity, ROLES, d.required(identity)))
+        # The model names the Secret: it does not claim a read of every Secret in every release namespace.
+        self.assertNotIn("kubectl get secret", " ".join(row.command for row in d.HELMFILE_COMMANDS))
+
     def test_only_the_manual_identity_runs_the_first_companion_install(self):
         install = [row for row in d.HELMFILE_COMMANDS if row.command.startswith("helm install demo-resources")]
         self.assertEqual(len(install), 1)

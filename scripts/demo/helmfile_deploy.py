@@ -537,6 +537,24 @@ def companion_preflight(run, namespace):
                     "apply the ownership patches first (docs/cutover.md)")
 
 
+# Secrets an administrator creates outside Git and a release only references
+# (docs/releases.md#opensearch-credentials). A Pod that names a missing one cannot start.
+REQUIRED_SECRETS = {"jaeger/jaeger": (("jaeger-opensearch-credentials", ("password",)),)}
+KEY_NAMES = 'go-template={{range $key, $value := .data}}{{if $value}}{{$key}}{{"\\n"}}{{end}}{{end}}'
+
+
+def required_secrets(run, rows):
+    """Refuse while a referenced Secret, a key of it or the key's value is absent. Prints key names, never a value."""
+    for row in rows:
+        namespace = row["id"].split("/")[0]
+        for name, keys in REQUIRED_SECRETS.get(row["id"], ()):
+            found = run(["kubectl", "-n", namespace, "get", "secret", name, "--ignore-not-found", "-o", KEY_NAMES],
+                        capture=True).stdout.split()
+            absent = sorted(set(keys) - set(found))
+            require(not absent, f"Secret {namespace}/{name} is missing or has no value for the key {', '.join(absent)}: "
+                    "create it before deploying (docs/releases.md#opensearch-credentials)")
+
+
 def unlisted_releases(rows, found, run):
     """Helm 4's default listing omits a release in the unknown state. Read every other release by name:
     {key: history entry} for the present ones, None for the absent ones."""
@@ -780,6 +798,7 @@ def reconcile(env, *, root=ROOT, run=run_command, checks=None, live_images=None,
             state = run(["kubectl", "-n", "default", "get", "configmap", deploy.STATE, "--ignore-not-found",
                          "-o", "json"], capture=True).stdout
             require(state.strip(), f"The Helmfile engine requires the existing {deploy.STATE} ConfigMap")
+            required_secrets(run, rows)
         found = listings(run)
         if operation == "install-companion":
             pending = sorted(key for key, entry in listed_releases(found).items() if entry["status"].startswith("pending"))

@@ -136,6 +136,8 @@ run_jaeger_deploy() {
     check_cluster() { :; }
     check_handover() { :; }
     cleanup() { :; }
+    require_opensearch_credentials() { :; }
+    create_opensearch_credentials() { :; }
     clone_jaeger_v2() { :; }
     verified_chart() { printf "/verified/%s-%s.tgz" "$1" "$2"; }
     wait_for_statefulset() { :; }
@@ -164,8 +166,6 @@ expected_jaeger_helm_args() {
     printf " [%s]" \
       --set allInOne.enabled=true \
       --set storage.type=elasticsearch \
-      --set storage.elasticsearch.anonymous=true \
-      --set storage.elasticsearch.usePassword=false \
       --set storage.elasticsearch.host=opensearch-cluster-single.opensearch.svc.cluster.local \
       --set storage.elasticsearch.port=9200 \
       --set "allInOne.image.repository=$JAEGER_IMAGE_REPOSITORY" \
@@ -224,6 +224,108 @@ testJaegerCleanInstallIncludesSharedUIConfig() {
   assertContains "$output" "helm install --wait jaeger"
   assertContains "$output" "--namespace jaeger --create-namespace"
   assertContains "$output" "--set-file uiconfig=$(dirname "$SCRIPT")/../oci/ui-config.json"
+}
+
+# Run main with every cluster write reported, the credential read answered by
+# $4, and the handover and chart steps stubbed out.
+run_with_credentials() {
+  bash -c '
+    source "$1"
+    MODE="$2"
+    DEPLOY_SCOPE="$3"
+    answer="$4"
+    RUN_PUBLIC_SMOKE_TESTS=false
+    log() { :; }
+    need() { :; }
+    check_cluster() { :; }
+    check_handover() { :; }
+    clone_jaeger_v2() { :; }
+    verified_chart() { printf "/verified/%s-%s.tgz" "$1" "$2"; }
+    wait_for_statefulset() { :; }
+    wait_for_opensearch_dashboards() { :; }
+    wait_for_deployment() { :; }
+    wait_for_service_endpoints() { :; }
+    wait_for_daemonset() { :; }
+    adopt_resource_for_helm_release() { printf "write adopt %s\n" "$*"; }
+    delete_deployment_before_helm_upgrade() { printf "write delete %s\n" "$*"; }
+    deploy_ingress() { printf "write ingress\n"; }
+    cleanup() { printf "write cleanup\n"; }
+    bash() { :; }
+    helm() { [[ "$1" == repo ]] || printf "write helm %s %s\n" "$1" "$(printf "%s " "$@" | grep -oE " (opensearch|opensearch-dashboards|jaeger|otel-demo) " | head -1 | tr -d " ")"; }
+    python3() { printf "python3 %s\n" "${*#"$SCRIPT_DIR/../../"}"; }
+    kubectl() {
+      case "$*" in
+        "-n jaeger get secret jaeger-opensearch-credentials --ignore-not-found -o go-template="*)
+          printf "read %s\n" "${*: -1}" >&2
+          [[ "$answer" != unreadable ]] || return 1
+          [[ "$answer" == absent ]] || printf "%s\n" "$answer"
+          ;;
+        "config current-context") printf "fixture-context\n" ;;
+        "get namespace jaeger") return 1 ;;
+        "create namespace jaeger") printf "write namespace jaeger\n" >&2 ;;
+        *) printf "write kubectl %s\n" "$*" ;;
+      esac
+    }
+    main
+  ' _ "$SCRIPT" "$1" "$2" "$3" 2>&1
+}
+
+# shellcheck disable=SC2016 # the expected template is literal
+testUpgradeRequiresTheCredentialsBeforeItsFirstChange() {
+  local scope answer output
+  for scope in jaeger all; do
+    for answer in absent other unreadable; do
+      output=$(run_with_credentials upgrade "$scope" "$answer")
+      assertNotEquals "$scope upgrade must stop while the Secret is $answer" 0 "$?"
+      assertNotContains "$scope/$answer wrote before stopping" "$output" "write "
+      if [[ "$answer" == unreadable ]]; then
+        assertContains "$output" "Could not read Secret jaeger/jaeger-opensearch-credentials"
+      else
+        assertContains "$output" "Secret jaeger/jaeger-opensearch-credentials is missing or has no password; nothing was changed"
+        assertContains "$output" "scripts/demo/opensearch_security.py bootstrap"
+      fi
+    done
+    output=$(run_with_credentials upgrade "$scope" password)
+    assertEquals "$scope upgrade proceeds with the Secret" 0 "$?"
+    assertContains "$output" "write helm upgrade jaeger"
+    assertNotContains "an upgrade never creates the credentials" "$output" "opensearch_security.py"
+    # The read comes first, and its template prints the names of keys that hold a value.
+    assertEquals 'read go-template={{range $key, $value := .data}}{{if $value}}{{$key}}{{"\n"}}{{end}}{{end}}' \
+      "$(grep -m 1 -E '^(read|write) ' <<<"$output")"
+  done
+}
+
+testUpgradeWithoutJaegerDoesNotReadTheCredentials() {
+  local scope output
+  for scope in opensearch otel-demo; do
+    output=$(run_with_credentials upgrade "$scope" absent)
+    assertEquals "$scope upgrade does not need the Jaeger Secret" 0 "$?"
+    assertNotContains "$output" "read go-template"
+    assertNotContains "$output" "opensearch_security.py"
+  done
+}
+
+testCleanInstallRecreatesTheCredentialsBetweenCleanupAndTheReleases() {
+  local output
+  output=$(run_with_credentials clean all absent)
+  assertEquals "clean install with stubs should succeed" 0 "$?"
+  assertNotContains "a clean install creates the Secret instead of requiring it" "$output" "read go-template"
+  assertEquals "write cleanup|write namespace jaeger|python3 scripts/demo/opensearch_security.py bootstrap --context fixture-context|write helm upgrade opensearch" \
+    "$(grep -E '^(write cleanup|write namespace|python3 .*opensearch_security|write helm)' <<<"$output" | head -n 4 | paste -sd'|' -)"
+}
+
+testCleanInstallStopsWhenTheCredentialsCannotBeCreated() {
+  local output
+  output=$(bash -c '
+    source "$1"
+    kubectl() { [[ "$*" != "config current-context" ]] || printf "fixture-context\n"; }
+    python3() { return 1; }
+    create_opensearch_credentials
+    printf "unreachable\n"
+  ' _ "$SCRIPT" 2>&1)
+  assertNotEquals "a failed bootstrap must stop the install" 0 "$?"
+  assertContains "$output" "Could not create the OpenSearch credentials"
+  assertNotContains "$output" "unreachable"
 }
 
 testHandoverHelmCommandCannotInstallOrCreateNamespace() {
@@ -335,6 +437,8 @@ run_with_chart_helper() {
     check_handover() { :; }
     clone_jaeger_v2() { printf "jaeger chart prepared\n"; }
     cleanup() { printf "unsafe cleanup\n"; }
+    require_opensearch_credentials() { :; }
+    create_opensearch_credentials() { :; }
     bash() { printf "unsafe bash %s\n" "$*"; }
     kubectl() { printf "unsafe kubectl %s\n" "$*"; }
     wait_for_statefulset() { :; }
@@ -1143,6 +1247,7 @@ testHandoverPreflightStopsBeforeWritesAndRechecksAfterChartPreparation() {
       need() { :; }
       check_cluster() { :; }
       clone_jaeger_v2() { printf "chart prepared\n"; }
+      require_opensearch_credentials() { :; }
       python3() {
         checks=$((checks + 1))
         printf "preflight %s: %s\n" "$checks" "$*"

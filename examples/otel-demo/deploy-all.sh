@@ -429,6 +429,36 @@ smoke_expect() {
   return 1
 }
 
+# The Jaeger and index cleaner Pods reference a Secret that no chart creates
+# (docs/releases.md#opensearch-credentials), and Jaeger's Deployment stops its
+# Pod before the replacement starts. An upgrade that includes Jaeger therefore
+# reads the Secret before its first change. The template prints the names of
+# the keys that hold a value, and nothing else.
+OPENSEARCH_CREDENTIALS_SECRET=jaeger-opensearch-credentials
+
+require_opensearch_credentials() {
+  local keys
+  # shellcheck disable=SC2016 # the template is for kubectl, not the shell
+  keys=$(kubectl -n jaeger get secret "$OPENSEARCH_CREDENTIALS_SECRET" --ignore-not-found \
+    -o 'go-template={{range $key, $value := .data}}{{if $value}}{{$key}}{{"\n"}}{{end}}{{end}}') ||
+    err "Could not read Secret jaeger/$OPENSEARCH_CREDENTIALS_SECRET"
+  grep -qx password <<<"$keys" ||
+    err "Secret jaeger/$OPENSEARCH_CREDENTIALS_SECRET is missing or has no password; nothing was changed. Create it with scripts/demo/opensearch_security.py bootstrap (docs/releases.md#opensearch-credentials)"
+}
+
+# A clean install has just deleted the jaeger namespace and the Secret with it.
+# Only an administrator runs it, so it creates both again before Helm installs
+# Jaeger. The bootstrap keeps an existing Secret and prints no value.
+create_opensearch_credentials() {
+  local context
+  context=$(kubectl config current-context) || err "Could not read the current kubeconfig context"
+  if ! kubectl get namespace jaeger >/dev/null 2>&1; then
+    kubectl create namespace jaeger >/dev/null || err "Could not create the jaeger namespace"
+  fi
+  python3 "$SCRIPT_DIR/../../scripts/demo/opensearch_security.py" bootstrap --context "$context" ||
+    err "Could not create the OpenSearch credentials"
+}
+
 deploy_full_stack() {
   [[ "$MODE" == "clean" || "$DEPLOY_SCOPE" == "all" ]]
 }
@@ -620,6 +650,9 @@ main() {
 
   if [[ "$MODE" == "clean" ]]; then
     cleanup
+    create_opensearch_credentials
+  elif deploy_jaeger_stack; then
+    require_opensearch_credentials
   fi
 
   if deploy_opensearch_stack; then
@@ -642,8 +675,6 @@ main() {
       "${HELM_JAEGER_NAMESPACE_ARGS[@]}" \
       --set allInOne.enabled=true \
       --set storage.type=elasticsearch \
-      --set storage.elasticsearch.anonymous=true \
-      --set storage.elasticsearch.usePassword=false \
       --set storage.elasticsearch.host=opensearch-cluster-single.opensearch.svc.cluster.local \
       --set storage.elasticsearch.port=9200 \
       --set allInOne.image.repository="${JAEGER_IMAGE_REPOSITORY}" \

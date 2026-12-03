@@ -89,6 +89,12 @@ are removed ([#76](https://github.com/jaegertracing/jaeger-demo/issues/76)).
 [OpenSearch storage maintenance](../../docs/releases.md#opensearch-storage-maintenance)
 covers volume expansion and what the removed tooling may have left in the cluster.
 
+`opensearch_security.py` creates the Secret that holds the OpenSearch password of
+Jaeger and its index cleaner ([OpenSearch credentials](../../docs/releases.md#opensearch-credentials)).
+A cluster administrator runs `bootstrap --context <context>` once; `status` reports
+whether the Secret and its key exist. It prints names only, never a value, and no
+workflow runs it.
+
 `opensearch_reset.py` is the manual
 [trace reset](../../docs/releases.md#reset-the-trace-data), run by
 **Reset OTel Demo OpenSearch Trace Data** after a `demo-apply` reviewer approves

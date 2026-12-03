@@ -174,6 +174,14 @@ def resolve(event, overrides, core_main=None):
             "platform": "linux/amd64", "sources": sources, "images": images}
 
 
+# The one Jaeger environment value a render cannot hold: the OTel Jaeger's OpenSearch password,
+# which the chart takes from a Secret an administrator creates outside Git
+# (docs/releases.md#opensearch-credentials). The configuration only has to resolve the name, so
+# the gate gives the binary a fixed placeholder. Any other reference stays unresolved.
+SECRET_ENV = {"otel": {"ES_PASSWORD": {"name": "jaeger-opensearch-credentials", "key": "password"}}}
+SECRET_PLACEHOLDER = "placeholder-not-a-credential"
+
+
 def named(items, predicate, label):
     matches = [item for item in items if predicate(item)]
     require(len(matches) == 1, f"Expected exactly one {label}")
@@ -211,6 +219,13 @@ def config_inputs(render, stack, sources):
     require(not backend.get("envFrom"), "Cannot validate a process with unresolved environment sources")
     env = []
     for entry in backend.get("env", []):
+        reference = SECRET_ENV.get(stack, {}).get(entry.get("name"))
+        if reference:
+            # A literal here would be a password in the render and on the runtime's command line.
+            require(entry == {"name": entry["name"], "valueFrom": {"secretKeyRef": reference}},
+                    "Unresolved Jaeger environment: " + entry["name"] + " must be the reviewed Secret reference")
+            env.extend(["--env", entry["name"] + "=" + SECRET_PLACEHOLDER])
+            continue
         require(set(entry) == {"name", "value"} and isinstance(entry["value"], str), "Unresolved Jaeger environment")
         env.extend(["--env", entry["name"] + "=" + entry["value"]])
     return files, env

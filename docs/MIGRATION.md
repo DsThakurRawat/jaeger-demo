@@ -34,7 +34,7 @@ The source-only [ingress-controller dependency inventory](ingress-controller-dep
 - Existing functional defects block the first script handover and Helmfile adoption, not local implementation. Refresh a healthy baseline immediately before each production transition.
 - Helmfile automatic apply remains disabled until the adoption render is reviewed and manual adoption is verified.
 - Respect required checks and maintainer review; never bypass branch protections.
-- Do not expose plaintext credentials. Review new access/identity changes before creating or broadening permissions.
+- Do not expose plaintext credentials. Review new access/identity changes before creating or broadening permissions. One exception, decided by the maintainer on November 30, 2026: the clients of OpenSearch sign in over plain HTTP on its REST port, which is a ClusterIP Service with no public route on a one-node pool. The password is in no file, release, render or log, but it crosses the cluster network unencrypted until [#219](https://github.com/jaegertracing/jaeger-demo/issues/219) adds TLS there ([OpenSearch credentials](releases.md#opensearch-credentials)).
 
 ## Phases
 
