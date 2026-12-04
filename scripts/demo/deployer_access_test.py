@@ -144,7 +144,10 @@ class DeployerAccessTests(unittest.TestCase):
                   for name, _keys in secrets}
         self.assertEqual(engine, set(d.NAMED_SECRET_READS))
         requests = d.named_secret_requests()
-        self.assertEqual([("jaeger", "", "secrets", "get", "jaeger-opensearch-credentials")], [tuple(r) for r in requests])
+        self.assertEqual(sorted((namespace, "", "secrets", "get", name) for namespace, name in engine),
+                         sorted(tuple(r) for r in requests))
+        self.assertEqual({"opensearch": 5, "jaeger": 1},
+                         {namespace: sum(1 for r in requests if r.namespace == namespace) for namespace in ("opensearch", "jaeger")})
         for identity in d.IDENTITIES:
             self.assertLessEqual(set(requests), set(d.required(identity)))
             self.assertEqual([], [r for r in requests if not d.allowed(identity, r, ROLES)])

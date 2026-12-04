@@ -539,7 +539,14 @@ def companion_preflight(run, namespace):
 
 # Secrets an administrator creates outside Git and a release only references
 # (docs/releases.md#opensearch-credentials). A Pod that names a missing one cannot start.
-REQUIRED_SECRETS = {"jaeger/jaeger": (("jaeger-opensearch-credentials", ("password",)),)}
+REQUIRED_SECRETS = {
+    "opensearch/opensearch": (("opensearch-security-certs", ("root-ca.pem", "node.pem", "node-key.pem")),
+                              ("opensearch-internal-users", ("internal_users.yml",)),
+                              ("opensearch-operator-curl", ("curlrc",))),
+    "opensearch/opensearch-dashboards": (("opensearch-dashboards-account", ("username", "password", "cookie")),
+                                         ("opensearch-workspace-bootstrap-curl", ("curlrc",))),
+    "jaeger/jaeger": (("jaeger-opensearch-credentials", ("password",)),),
+}
 KEY_NAMES = 'go-template={{range $key, $value := .data}}{{if $value}}{{$key}}{{"\\n"}}{{end}}{{end}}'
 
 

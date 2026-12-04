@@ -23,8 +23,11 @@ STEPS = {step['name']: step for step in JOB['steps'] if 'name' in step}
 # One stack_health.py run makes this many sequential requests, each with the
 # 15 s socket timeout set in stack_health.fetch. stack_health_test.py pins the
 # counts (REQUESTS_PER_RUN), so a new request fails there until both are recounted.
-REQUESTS_PER_RUN = {'oci': 9, 'otel': 10}
-WORST_CASE_RUN_SECONDS = {stack: count * 15 for stack, count in REQUESTS_PER_RUN.items()}
+REQUESTS_PER_RUN = {'oci': 9, 'otel': 11}
+# The Dashboards page read of the OTel stack is redirected three times, through the anonymous
+# sign-in and into the default workspace, and each hop has its own socket timeout.
+REDIRECT_HOPS = {'oci': 0, 'otel': 3}
+WORST_CASE_RUN_SECONDS = {stack: (count + REDIRECT_HOPS[stack]) * 15 for stack, count in REQUESTS_PER_RUN.items()}
 
 
 def run_step(step, stubs, **env):

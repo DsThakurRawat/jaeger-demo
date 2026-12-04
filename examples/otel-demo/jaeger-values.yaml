@@ -31,7 +31,8 @@ allInOne:
 # an administrator creates once outside Git and outside the Helm release
 # (docs/releases.md#opensearch-credentials). jaeger-config.yaml reads it with
 # ${env:ES_PASSWORD}; the cleaner reads ES_USERNAME and ES_PASSWORD itself.
-# OpenSearch ignores the credentials while its security plugin is disabled.
+# OpenSearch checks them against its internal user jaeger, whose role is
+# jaeger_storage in opensearch-values.yaml.
 storage:
   elasticsearch:
     anonymous: false

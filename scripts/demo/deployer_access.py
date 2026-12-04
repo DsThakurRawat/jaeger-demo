@@ -198,7 +198,9 @@ def script_requests(identity):
 # asks for the key names of each Secret a release references and an administrator creates outside
 # the releases, with `kubectl get secret <name> -n <namespace> -o go-template=<key names>`. Both
 # identities run it on every apply. The rule that reaches the release records already allows it.
-NAMED_SECRET_READS = (("jaeger", "jaeger-opensearch-credentials"),)
+NAMED_SECRET_READS = (("opensearch", "opensearch-security-certs"), ("opensearch", "opensearch-internal-users"),
+                      ("opensearch", "opensearch-operator-curl"), ("opensearch", "opensearch-dashboards-account"),
+                      ("opensearch", "opensearch-workspace-bootstrap-curl"), ("jaeger", "jaeger-opensearch-credentials"))
 
 
 def named_secret_requests():

@@ -76,7 +76,8 @@ When the daily job selects OpenSearch, it
 upgrades the live StatefulSet on its existing PVC, waits for readiness, and then
 upgrades Dashboards. The job
 checks the database and public Dashboards versions against the application
-version of each deployed chart release and sends a fresh trace
+version of each deployed chart release, reading the database as the
+`demo-operator` user from its mounted credentials file, and sends a fresh trace
 through the collector and query service before recording success. It reads the
 public Dashboards status up to 30 times, two seconds apart, while the route
 answers 502, 503 or 504 or the connection fails, and then fails with the last
@@ -89,18 +90,23 @@ are removed ([#76](https://github.com/jaegertracing/jaeger-demo/issues/76)).
 [OpenSearch storage maintenance](../../docs/releases.md#opensearch-storage-maintenance)
 covers volume expansion and what the removed tooling may have left in the cluster.
 
-`opensearch_security.py` creates the Secret that holds the OpenSearch password of
-Jaeger and its index cleaner ([OpenSearch credentials](../../docs/releases.md#opensearch-credentials)).
-A cluster administrator runs `bootstrap --context <context>` once; `status` reports
-whether the Secret and its key exist. It prints names only, never a value, and no
-workflow runs it.
+`opensearch_security.py` creates what the OpenSearch security plugin needs outside
+Git and outside the releases ([OpenSearch credentials](../../docs/releases.md#opensearch-credentials)):
+a password Secret per internal user, the internal users with their hashes, and the
+transport certificates. A cluster administrator runs `bootstrap --context <context>`
+once; `status` reports which Secrets and keys exist; `apply` sends the reviewed roles
+and role mappings to a running cluster
+([changing the security policy](../../docs/releases.md#changing-the-security-policy));
+`rotate --user <account>` replaces one account's password in the cluster, its Secret
+and the internal users file together; `requirements` checks the local tools.
+It prints names and HTTP statuses only, never a value, and no workflow runs it.
 
 `opensearch_reset.py` is the manual
 [trace reset](../../docs/releases.md#reset-the-trace-data), run by
 **Reset OTel Demo OpenSearch Trace Data** after a `demo-apply` reviewer approves
 it. `list` prints what a reset would delete. `reset` needs the exact acknowledgment
 phrase, deletes only the daily `jaeger-main-jaeger-*` trace indices through the
-OpenSearch API, restarts Jaeger and verifies a fresh trace. It takes no name as an
+OpenSearch API as the `demo-operator` user, restarts Jaeger and verifies a fresh trace. It takes no name as an
 argument and deletes no Kubernetes object.
 
 The manual `demo_stack`, `otel_deploy_scope` and image override
@@ -133,7 +139,10 @@ and OCI infrastructure/add-on maintenance is outside this workflow.
 on `workflow_dispatch`, without cloud credentials. For the `oci` and `otel` stacks,
 `scripts/demo/stack_health.py --stack <name>` verifies the public routes, the
 Jaeger UI tracking configuration, recent application spans and finite span
-metrics, and completes one HotROD dispatch on each stack. The spans and metrics
+metrics, and completes one HotROD dispatch on each stack. On the OTel stack it
+also signs in to the public Dashboards as a visitor, which needs no login, and
+requires OpenSearch to refuse a saved-object write from that session with 403
+([OpenSearch credentials](../../docs/releases.md#opensearch-credentials)). The spans and metrics
 alone would pass on the OCI stack while dispatches hang, because the kubelet's
 probes of HotROD are `frontend` spans too. The smoke check is a routine check of
 current traffic. The deployment
@@ -143,11 +152,12 @@ tooling binds the same script to a change with `--since`
 Retries and alerts:
 
 - Each stack check runs up to three times, 20 seconds apart, and each attempt is
-  killed after 150 seconds on the OCI stack and 165 on the OTel stack, whose run
-  makes one request more. The step fails only when all three attempts fail, so
-  one slow probe does not fail a run. The job limit is 22 minutes, above the
-  worst case of about 20 minutes, of which the checks take about 17. The retry
-  lives in the workflow, not in `stack_health.py`.
+  killed after 150 seconds on the OCI stack and 225 on the OTel stack, whose run
+  makes two requests more and whose Dashboards page read is redirected three
+  times through the anonymous sign-in. The step fails only when all three
+  attempts fail, so one slow probe does not fail a run. The job limit is 25
+  minutes, above the worst case of about 23 minutes, of which the checks take
+  about 20. The retry lives in the workflow, not in `stack_health.py`.
 - A final step runs `scripts/demo/smoke_alert.py` with this run's result, the
   event and the conclusions of the last 10 completed scheduled runs. A failure
   posts to Slack through `SLACK_WEBHOOK_URL` only when the previous scheduled

@@ -28,7 +28,7 @@ repository variable is `helmfile`, and `deploy.py` refuses to run once a
 | https://demo.jaegertracing.io/ | OCI | Permanent redirect to https://www.jaegertracing.io/demo/ | None |
 | https://jaeger.demo.jaegertracing.io | OTel | Jaeger query UI | Traces in OpenSearch |
 | https://hotrod.demo.jaegertracing.io | OTel | HotROD sample application | Traces in OpenSearch (via Jaeger) |
-| https://opensearch.demo.jaegertracing.io | OTel | OpenSearch Dashboards | OpenSearch |
+| https://opensearch.demo.jaegertracing.io | OTel | OpenSearch Dashboards, read-only for visitors (no login) | OpenSearch |
 | https://shop.demo.jaegertracing.io | OTel | OpenTelemetry Demo storefront (`frontend-proxy`) | Traces in OpenSearch (via Jaeger); shop data stays in the demo's own PostgreSQL and Valkey |
 
 Routes are defined in [examples/oci/ingress.yaml](examples/oci/ingress.yaml),
@@ -92,8 +92,8 @@ flowchart LR
 The second diagram follows the traces. Thick arrows carry traces and dotted
 arrows carry metrics and alerts. Nodes are labelled `namespace/release`. Endpoints come from
 both `jaeger-values.yaml` files, `config.yaml`, `monitoring-values.yaml`,
-`jaeger-config.yaml`, `otel-demo-values.yaml`, `opensearch-dashboard-values.yaml`
-and the two load generators, which are supplemental manifests outside the Helm
+`jaeger-config.yaml`, `otel-demo-values.yaml`, `opensearch-values.yaml`,
+`opensearch-dashboard-values.yaml` and the two load generators, which are supplemental manifests outside the Helm
 releases.
 
 ```mermaid
@@ -123,8 +123,11 @@ flowchart TB
         otel_gen -- "HTTP /dispatch" --> otel_hotrod
         otel_hotrod == "OTLP HTTP :4318" ==> otel_jaeger
         shop == "OTLP gRPC :4317" ==> otel_jaeger
-        otel_jaeger == "jaeger-main indices" ==> opensearch
-        dashboards -- "queries" --> opensearch
+        visitor(["Visitor, no login"])
+        otel_jaeger == "jaeger-main indices,<br/>as user jaeger" ==> opensearch
+        visitor -- "HTTPS, anonymous session" --> dashboards
+        dashboards -- "visitor queries as the<br/>read-only anonymous user" --> opensearch
+        dashboards -- "saved objects, as kibanaserver<br/>and workspace-bootstrap" --> opensearch
     end
 
     slack["Slack #jaeger-operations"]

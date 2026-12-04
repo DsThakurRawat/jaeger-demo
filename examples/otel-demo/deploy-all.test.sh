@@ -137,6 +137,7 @@ run_jaeger_deploy() {
     check_handover() { :; }
     cleanup() { :; }
     require_opensearch_credentials() { :; }
+    check_bootstrap_requirements() { :; }
     create_opensearch_credentials() { :; }
     clone_jaeger_v2() { :; }
     verified_chart() { printf "/verified/%s-%s.tgz" "$1" "$2"; }
@@ -255,14 +256,19 @@ run_with_credentials() {
     python3() { printf "python3 %s\n" "${*#"$SCRIPT_DIR/../../"}"; }
     kubectl() {
       case "$*" in
-        "-n jaeger get secret jaeger-opensearch-credentials --ignore-not-found -o go-template="*)
-          printf "read %s\n" "${*: -1}" >&2
-          [[ "$answer" != unreadable ]] || return 1
-          [[ "$answer" == absent ]] || printf "%s\n" "$answer"
+        "-n "*" get secret "*" --ignore-not-found -o go-template="*)
+          printf "read %s/%s %s\n" "$2" "$5" "${*: -1}" >&2
+          # The answer names a Secret to withhold, or how every Secret answers.
+          case "$answer" in
+            unreadable) return 1 ;;
+            absent | "$5") ;;
+            other) printf "other\n" ;;
+            *) printf "%s\n" root-ca.pem node.pem node-key.pem internal_users.yml curlrc username password cookie ;;
+          esac
           ;;
         "config current-context") printf "fixture-context\n" ;;
-        "get namespace jaeger") return 1 ;;
-        "create namespace jaeger") printf "write namespace jaeger\n" >&2 ;;
+        "get namespace "*) return 1 ;;
+        "create namespace "*) printf "write namespace %s\n" "$3" >&2 ;;
         *) printf "write kubectl %s\n" "$*" ;;
       esac
     }
@@ -272,46 +278,84 @@ run_with_credentials() {
 
 # shellcheck disable=SC2016 # the expected template is literal
 testUpgradeRequiresTheCredentialsBeforeItsFirstChange() {
-  local scope answer output
-  for scope in jaeger all; do
+  local scope answer output template secret
+  template='go-template={{range $key, $value := .data}}{{if $value}}{{$key}}{{"\n"}}{{end}}{{end}}'
+  for scope in jaeger opensearch all; do
     for answer in absent other unreadable; do
       output=$(run_with_credentials upgrade "$scope" "$answer")
-      assertNotEquals "$scope upgrade must stop while the Secret is $answer" 0 "$?"
+      assertNotEquals "$scope upgrade must stop while the Secrets are $answer" 0 "$?"
       assertNotContains "$scope/$answer wrote before stopping" "$output" "write "
       if [[ "$answer" == unreadable ]]; then
-        assertContains "$output" "Could not read Secret jaeger/jaeger-opensearch-credentials"
+        assertContains "$output" "Could not read Secret "
       else
-        assertContains "$output" "Secret jaeger/jaeger-opensearch-credentials is missing or has no password; nothing was changed"
+        assertContains "$output" "is missing or has no value for "
+        assertContains "$output" "nothing was changed"
         assertContains "$output" "scripts/demo/opensearch_security.py bootstrap"
       fi
     done
-    output=$(run_with_credentials upgrade "$scope" password)
-    assertEquals "$scope upgrade proceeds with the Secret" 0 "$?"
-    assertContains "$output" "write helm upgrade jaeger"
+    output=$(run_with_credentials upgrade "$scope" present)
+    assertEquals "$scope upgrade proceeds with the Secrets" 0 "$?"
+    assertContains "$output" "write helm upgrade"
     assertNotContains "an upgrade never creates the credentials" "$output" "opensearch_security.py"
-    # The read comes first, and its template prints the names of keys that hold a value.
-    assertEquals 'read go-template={{range $key, $value := .data}}{{if $value}}{{$key}}{{"\n"}}{{end}}{{end}}' \
-      "$(grep -m 1 -E '^(read|write) ' <<<"$output")"
+    # The reads come first, and the template prints the names of keys that hold a value.
+    assertContains "$(grep -m 1 -E '^(read|write) ' <<<"$output")" " $template"
+    assertEquals "" "$(grep '^read ' <<<"$output" | grep -vF " $template")"
+  done
+  # Each scope reads the Secrets of its own releases, the OpenSearch ones first.
+  assertEquals "jaeger/jaeger-opensearch-credentials" \
+    "$(run_with_credentials upgrade jaeger present | sed -n 's/^read \([^ ]*\) .*/\1/p' | paste -sd' ' -)"
+  assertEquals "opensearch/opensearch-security-certs opensearch/opensearch-internal-users opensearch/opensearch-operator-curl opensearch/opensearch-dashboards-account opensearch/opensearch-workspace-bootstrap-curl" \
+    "$(run_with_credentials upgrade opensearch present | sed -n 's/^read \([^ ]*\) .*/\1/p' | paste -sd' ' -)"
+  assertEquals 6 "$(run_with_credentials upgrade all present | grep -c '^read ')"
+  # One missing Secret is enough, whichever it is.
+  for secret in opensearch-security-certs opensearch-internal-users opensearch-operator-curl \
+    opensearch-dashboards-account opensearch-workspace-bootstrap-curl jaeger-opensearch-credentials; do
+    output=$(run_with_credentials upgrade all "$secret")
+    assertNotEquals "an upgrade must stop without $secret" 0 "$?"
+    assertContains "$output" "/$secret is missing or has no value for "
+    assertNotContains "the upgrade wrote without $secret" "$output" "write "
   done
 }
 
-testUpgradeWithoutJaegerDoesNotReadTheCredentials() {
-  local scope output
-  for scope in opensearch otel-demo; do
-    output=$(run_with_credentials upgrade "$scope" absent)
-    assertEquals "$scope upgrade does not need the Jaeger Secret" 0 "$?"
-    assertNotContains "$output" "read go-template"
-    assertNotContains "$output" "opensearch_security.py"
-  done
+testUpgradeOfTheOtelDemoAloneReadsNoCredentials() {
+  local output
+  output=$(run_with_credentials upgrade otel-demo absent)
+  assertEquals "an otel-demo upgrade needs none of the Secrets" 0 "$?"
+  assertNotContains "$output" "read "
+  assertNotContains "$output" "opensearch_security.py"
 }
 
 testCleanInstallRecreatesTheCredentialsBetweenCleanupAndTheReleases() {
   local output
   output=$(run_with_credentials clean all absent)
   assertEquals "clean install with stubs should succeed" 0 "$?"
-  assertNotContains "a clean install creates the Secret instead of requiring it" "$output" "read go-template"
-  assertEquals "write cleanup|write namespace jaeger|python3 scripts/demo/opensearch_security.py bootstrap --context fixture-context|write helm upgrade opensearch" \
-    "$(grep -E '^(write cleanup|write namespace|python3 .*opensearch_security|write helm)' <<<"$output" | head -n 4 | paste -sd'|' -)"
+  assertNotContains "a clean install creates the Secrets instead of requiring them" "$output" "read "
+  # The requirements are checked before anything is deleted.
+  assertEquals "python3 scripts/demo/opensearch_security.py requirements|write cleanup|write namespace opensearch|write namespace jaeger|python3 scripts/demo/opensearch_security.py bootstrap --context fixture-context|write helm upgrade opensearch" \
+    "$(grep -E '^(write cleanup|write namespace|python3 .*opensearch_security|write helm)' <<<"$output" | head -n 6 | paste -sd'|' -)"
+}
+
+testCleanInstallChecksTheBootstrapRequirementsBeforeItDeletesAnything() {
+  local output
+  output=$(bash -c '
+    source "$1"
+    MODE=clean
+    DEPLOY_SCOPE=all
+    log() { :; }
+    need() { :; }
+    check_cluster() { :; }
+    check_handover() { :; }
+    prepare_verified_charts() { :; }
+    cleanup() { printf "unsafe cleanup\n"; }
+    helm() { printf "unsafe helm %s\n" "$*"; }
+    kubectl() { printf "unsafe kubectl %s\n" "$*"; }
+    python3() { printf "python3 %s\n" "${*#"$SCRIPT_DIR/../../"}"; return 1; }
+    main
+  ' _ "$SCRIPT" 2>&1)
+  assertNotEquals "a clean install must stop without the bootstrap requirements" 0 "$?"
+  assertContains "$output" "python3 scripts/demo/opensearch_security.py requirements"
+  assertContains "$output" "nothing was deleted"
+  assertNotContains "$output" "unsafe "
 }
 
 testCleanInstallStopsWhenTheCredentialsCannotBeCreated() {
@@ -438,6 +482,7 @@ run_with_chart_helper() {
     clone_jaeger_v2() { printf "jaeger chart prepared\n"; }
     cleanup() { printf "unsafe cleanup\n"; }
     require_opensearch_credentials() { :; }
+    check_bootstrap_requirements() { :; }
     create_opensearch_credentials() { :; }
     bash() { printf "unsafe bash %s\n" "$*"; }
     kubectl() { printf "unsafe kubectl %s\n" "$*"; }
@@ -854,20 +899,47 @@ testPinnedOpenSearchChartsRenderMatchingImagesAndStorageIdentity() {
   assertContains "$rendered" "-Xms3g -Xmx3g"
   assertContains "$rendered" "memory: 6Gi"
   assertContains "$rendered" "cpu: 1000m"
+  # The security plugin is on, from the reviewed policy, without the image's
+  # demo certificates and users, and the release renders no Secret (#42).
+  assertNotContains "$rendered" "DISABLE_SECURITY_PLUGIN"
+  assertNotContains "$rendered" "plugins.security.disabled"
+  assertContains "$rendered" "name: DISABLE_INSTALL_DEMO_CONFIG"
+  assertContains "$rendered" "plugins.security.ssl.http.enabled: false"
+  assertContains "$rendered" "anonymous_auth_enabled: true"
+  assertContains "$rendered" "name: opensearch-security-policy"
+  for secret in opensearch-security-certs opensearch-internal-users opensearch-operator-curl; do
+    assertContains "$rendered" "secretName: $secret"
+  done
+  assertNotContains "$rendered" "kind: Secret"
+  assertNotContains "$rendered" "opensearch-security-admin"
   rendered=$(helm template opensearch-dashboards opensearch-dashboards \
     --repo https://opensearch-project.github.io/helm-charts --version "$chart_version" \
     --namespace opensearch --values "$(dirname "$SCRIPT")/opensearch-dashboard-values.yaml")
   assertEquals "Dashboards chart should render" 0 $?
   assertContains "$rendered" "opensearchproject/opensearch-dashboards:$chart_version"
-  # The public, unauthenticated Dashboards must not expose the REST proxy or
-  # carry credentials that the security-disabled cluster never checks.
-  # Match whole lines so a commented-out key fails.
-  for setting in console.enabled opensearch_index_management.enabled opensearch_security.enabled; do
+  # The public Dashboards needs no login, so every visitor is the anonymous
+  # user, whose OpenSearch role is read-only (#42). This replaces the earlier
+  # assertions that the security plugin was off and no credentials were
+  # rendered. The REST proxy and Index Management stay off, and workspaces
+  # need multitenancy off. Match whole lines so a commented-out key fails.
+  for setting in console.enabled opensearch_index_management.enabled opensearch_security.multitenancy.enabled; do
     printf '%s\n' "$rendered" | grep -qxE "[[:space:]]*${setting//./\\.}: false"
     assertTrue "Dashboards should render $setting: false" $?
   done
+  for setting in opensearch_security.auth.anonymous_auth_enabled status.allowAnonymous; do
+    printf '%s\n' "$rendered" | grep -qxE "[[:space:]]*${setting//./\\.}: true"
+    assertTrue "Dashboards should render $setting: true" $?
+  done
+  assertNotContains "$rendered" "opensearch_security.enabled"
+  # The server signs in with the Secret's values, which this file never holds.
   assertNotContains "$rendered" "opensearch.username"
   assertNotContains "$rendered" "opensearch.password"
+  assertEquals "the server's user, password and cookie key come from one Secret" 3 \
+    "$(printf '%s\n' "$rendered" | grep -c '^[[:space:]]*name: opensearch-dashboards-account$')"
+  assertContains "$rendered" "secretName: opensearch-workspace-bootstrap-curl"
+  # shellcheck disable=SC2016 # Dashboards expands the variable, not the shell
+  assertContains "$rendered" 'opensearch_security.cookie.password: "${COOKIE_PASS}"'
+  assertNotContains "$rendered" "kind: Secret"
   # Explore runs only inside a workspace, and the workspace UI needs the new
   # navigation. A data source would let any visitor make the pod connect to
   # in-cluster addresses, so it must stay off.

@@ -91,6 +91,10 @@ kubectl logs -n ingress-nginx -l app.kubernetes.io/name=ingress-nginx
 
 ## Security Notes
 
+- OpenSearch Dashboards is public and needs no login. A visitor is the
+  anonymous OpenSearch user, whose role is read-only
+  ([OpenSearch credentials](../README.md#opensearch-credentials)). The
+  OpenSearch REST port has no route
 - Load generator is **not** directly exposed to the internet
 - The load generator web UI and feature-flag UI are disabled; their former
   proxy routes (`/loadgen/`, `/feature`) have no backend

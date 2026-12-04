@@ -165,6 +165,10 @@ class TraceVerificationTests(unittest.TestCase):
         self.assertEqual([["helm", "get", "metadata", "opensearch", "--namespace", "opensearch", "-o", "json"],
                           ["helm", "get", "metadata", "opensearch-dashboards", "--namespace", "opensearch", "-o", "json"]],
                          [c.args[0] for c in run.call_args_list if c.args[0][0] == "helm"])
+        # The engine read names its container and takes the operator's credentials from a file there.
+        self.assertEqual([["kubectl", "-n", "opensearch", "exec", "opensearch-cluster-single-0", "-c", "opensearch", "--",
+                           "curl", "-fsS", "-K", "/usr/share/opensearch/config/operator/curlrc", "http://localhost:9200/"]],
+                         [c.args[0] for c in run.call_args_list if c.args[0][0] == "kubectl"])
         rejected = {
             # The chart pins themselves are not accepted as live application versions.
             "OpenSearch chart pin": ("3.2.1", "3.2.2", "OpenSearch"),

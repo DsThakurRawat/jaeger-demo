@@ -63,7 +63,7 @@ fi
 # OpenSearch API
 if check_service "opensearch-cluster-single" "opensearch"; then
   kubectl port-forward -n opensearch svc/opensearch-cluster-single 9200:9200 &
-  started_services+=("OpenSearch API (http://localhost:9200)")
+  started_services+=("OpenSearch API (http://localhost:9200, needs an OpenSearch user; without one it is the read-only anonymous user)")
   echo "Started: OpenSearch API on port 9200"
 else
   failed_services+=("OpenSearch API (service not found)")

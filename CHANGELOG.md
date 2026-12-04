@@ -20,6 +20,26 @@ Jaeger and HotROD product changes are recorded in the
 [core changelog](https://github.com/jaegertracing/jaeger/blob/main/CHANGELOG.md).
 Earlier hosted-demo history is in core up to the extraction cutoff below.
 
+## 2026-12-04
+
+### Security
+
+- The public OpenSearch Dashboards is read-only for visitors. The OpenSearch
+  security plugin is enabled: a visitor needs no login and is the anonymous
+  user, whose role reads the Jaeger trace indices and the Dashboards saved
+  objects and writes nothing, so OpenSearch refuses every saved-object,
+  workspace and settings write. The Dashboards server, its workspace sidecar and
+  the operator scripts each sign in as their own internal user. A cluster
+  administrator creates the Secrets first with
+  `scripts/demo/opensearch_security.py bootstrap`, and a deployment refuses
+  before its first change while one is absent. `stack_health.py` attempts an
+  anonymous write on every OTel check and requires the refusal. `rotate`
+  replaces an account's password. One Dashboards route still stores usage
+  counters for a visitor
+  ([#220](https://github.com/jaegertracing/jaeger-demo/issues/220))
+  ([#217](https://github.com/jaegertracing/jaeger-demo/pull/217),
+  refs [#42](https://github.com/jaegertracing/jaeger-demo/issues/42)).
+
 ## 2026-12-03
 
 ### Changed

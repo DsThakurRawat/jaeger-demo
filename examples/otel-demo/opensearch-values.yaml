@@ -25,23 +25,176 @@ resources:
   limits:
     memory: "6Gi"
 
+# The security plugin is on (#42). The public Dashboards route needs no login,
+# so every visitor is the anonymous user, and the role that user gets below can
+# read the Jaeger indices and the Dashboards saved objects but write nothing.
+# Each writer is a named internal user with its own role. The REST port stays
+# plain HTTP inside the cluster; only Dashboards on 5601 has a public route.
+#
+# Nothing secret is in this file or in the release. A cluster administrator
+# creates the Secrets named here once, with
+# scripts/demo/opensearch_security.py bootstrap
+# (docs/releases.md#opensearch-credentials): the transport certificates, the
+# internal users with their password hashes, and the request credentials of
+# the operator scripts. A deployment refuses to start while one is missing.
 securityConfig:
-  enabled: false
+  enabled: true
+  internalUsersSecret: opensearch-internal-users
 
 extraEnvs:
+  # Keep the image from installing its demo certificates and demo users.
   - name: DISABLE_INSTALL_DEMO_CONFIG
     value: "true"
-  - name: DISABLE_SECURITY_PLUGIN
-    value: "true"
 
+secretMounts:
+  # The transport layer requires TLS once the plugin is enabled, also on one node.
+  - name: security-certs
+    secretName: opensearch-security-certs
+    path: /usr/share/opensearch/config/certs
+    defaultMode: 0600
+  # verify_trace.py, opensearch_reset.py and opensearch-expand-volume.sh run
+  # curl in this container and read the demo-operator credentials from here
+  # with "curl -K", so no password is on a command line or in a log.
+  - name: operator-curl
+    secretName: opensearch-operator-curl
+    path: /usr/share/opensearch/config/operator
+    defaultMode: 0600
 
+# The reviewed security policy. The plugin loads these files into its index
+# only on the first start with security enabled. A later edit here reaches a
+# running cluster only when an administrator applies it
+# (docs/releases.md#changing-the-security-policy); restarting the Pod does not.
+extraVolumes:
+  - name: security-policy
+    configMap:
+      name: opensearch-security-policy
+
+extraVolumeMounts:
+  - name: security-policy
+    mountPath: /usr/share/opensearch/config/opensearch-security/config.yml
+    subPath: config.yml
+  - name: security-policy
+    mountPath: /usr/share/opensearch/config/opensearch-security/roles.yml
+    subPath: roles.yml
+  - name: security-policy
+    mountPath: /usr/share/opensearch/config/opensearch-security/roles_mapping.yml
+    subPath: roles_mapping.yml
+
+extraObjects:
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: opensearch-security-policy
+    data:
+      config.yml: |
+        _meta:
+          type: "config"
+          config_version: 2
+        config:
+          dynamic:
+            http:
+              # A request without credentials is the user
+              # opendistro_security_anonymous, mapped to demo_public_read.
+              anonymous_auth_enabled: true
+            kibana:
+              # Dashboards workspaces need multitenancy off.
+              multitenancy_enabled: false
+            authc:
+              basic_internal_auth_domain:
+                http_enabled: true
+                transport_enabled: true
+                order: 0
+                http_authenticator:
+                  type: basic
+                  challenge: false
+                authentication_backend:
+                  type: internal
+      roles.yml: |
+        _meta:
+          type: "roles"
+          config_version: 2
+        # Every visitor of the public Dashboards. Read only: the trace
+        # indices, their mappings, PPL, and the Dashboards saved objects.
+        demo_public_read:
+          cluster_permissions:
+            - cluster_composite_ops_ro
+            - "cluster:admin/opensearch/ppl"
+          index_permissions:
+            - index_patterns: ["jaeger-main-jaeger-*", "jaeger-archive-jaeger-*"]
+              allowed_actions: [read, "indices:admin/mappings/get", "indices:monitor/settings/get"]
+            - index_patterns: [".kibana", ".kibana_*"]
+              allowed_actions: [read]
+        # Jaeger and its index cleaner (examples/otel-demo/jaeger-values.yaml).
+        # Template permissions are cluster-wide: OpenSearch cannot limit them
+        # to Jaeger's own templates. Jaeger reads and installs templates and
+        # never deletes one, so the role has no template deletion.
+        jaeger_storage:
+          cluster_permissions:
+            - cluster_composite_ops
+            - "cluster:monitor/main"
+            - "indices:admin/template/get"
+            - "indices:admin/template/put"
+            - "indices:admin/index_template/get"
+            - "indices:admin/index_template/put"
+          index_permissions:
+            - index_patterns: ["jaeger-main-jaeger-*", "jaeger-archive-jaeger-*"]
+              allowed_actions: [crud, create_index, "indices:admin/get", "indices:admin/delete"]
+        # The workspace-bootstrap sidecar of the Dashboards Pod.
+        workspace_bootstrap:
+          cluster_permissions:
+            - cluster_composite_ops
+          index_permissions:
+            - index_patterns: [".kibana", ".kibana_*"]
+              allowed_actions: [read, write, "indices:admin/mappings/get"]
+            - index_patterns: ["jaeger-main-jaeger-span-*"]
+              allowed_actions: [read, "indices:admin/mappings/get"]
+        # The operator scripts: health, versions and listings everywhere,
+        # deletion of the daily Jaeger trace indices only. The pattern is the
+        # regular expression opensearch_reset.TRACE_INDEX uses, so a rollover
+        # index or a lookalike name is outside the grant, not just outside
+        # what the script asks for.
+        demo_operator:
+          cluster_permissions:
+            - cluster_monitor
+          index_permissions:
+            - index_patterns: ["*"]
+              allowed_actions: [indices_monitor]
+            - index_patterns: ["/jaeger-main-jaeger-(span|service|dependencies|sampling)-[0-9]{4}-[0-9]{2}-[0-9]{2}/"]
+              allowed_actions: ["indices:admin/delete"]
+      roles_mapping.yml: |
+        _meta:
+          type: "rolesmapping"
+          config_version: 2
+        demo_public_read:
+          backend_roles: [opendistro_security_anonymous_backendrole]
+        kibana_server:
+          reserved: true
+          users: [kibanaserver]
+        jaeger_storage:
+          users: [jaeger]
+        workspace_bootstrap:
+          users: [workspace-bootstrap]
+        demo_operator:
+          users: [demo-operator]
+        # Changes the security policy through the REST API. No Pod holds its
+        # credentials (docs/releases.md#changing-the-security-policy).
+        all_access:
+          users: [security-admin]
 
 config:
   opensearch.yml: |
     cluster.name: opensearch-cluster
     network.host: 0.0.0.0
     bootstrap.memory_lock: false
-    plugins.security.disabled: true
+    plugins.security.ssl.transport.pemcert_filepath: certs/node.pem
+    plugins.security.ssl.transport.pemkey_filepath: certs/node-key.pem
+    plugins.security.ssl.transport.pemtrustedcas_filepath: certs/root-ca.pem
+    plugins.security.ssl.transport.enforce_hostname_verification: false
+    plugins.security.ssl.http.enabled: false
+    plugins.security.allow_default_init_securityindex: true
+    plugins.security.nodes_dn:
+      - "CN=opensearch-cluster-single,O=jaeger-demo"
+    plugins.security.restapi.roles_enabled: ["all_access"]
 
 service:
   type: ClusterIP

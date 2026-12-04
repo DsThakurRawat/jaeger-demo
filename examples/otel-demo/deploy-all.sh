@@ -429,32 +429,70 @@ smoke_expect() {
   return 1
 }
 
-# The Jaeger and index cleaner Pods reference a Secret that no chart creates
-# (docs/releases.md#opensearch-credentials), and Jaeger's Deployment stops its
-# Pod before the replacement starts. An upgrade that includes Jaeger therefore
-# reads the Secret before its first change. The template prints the names of
-# the keys that hold a value, and nothing else.
-OPENSEARCH_CREDENTIALS_SECRET=jaeger-opensearch-credentials
+# The OpenSearch, Dashboards, Jaeger and index cleaner Pods reference Secrets
+# that no chart creates (docs/releases.md#opensearch-credentials). A Pod that
+# names a missing one cannot start, the OpenSearch StatefulSet deletes its Pod
+# before it creates the replacement, and Jaeger's Deployment does the same. An
+# upgrade therefore reads the Secrets of the releases in its scope before its
+# first change. Each row is a namespace, a Secret and the keys it must hold.
+OPENSEARCH_SECRETS=(
+  "opensearch opensearch-security-certs root-ca.pem node.pem node-key.pem"
+  "opensearch opensearch-internal-users internal_users.yml"
+  "opensearch opensearch-operator-curl curlrc"
+  "opensearch opensearch-dashboards-account username password cookie"
+  "opensearch opensearch-workspace-bootstrap-curl curlrc"
+)
+JAEGER_SECRETS=("jaeger jaeger-opensearch-credentials password")
 
-require_opensearch_credentials() {
-  local keys
+# The template prints the names of the keys that hold a value, and nothing else.
+require_secret() {
+  local namespace=$1 name=$2 keys key
+  shift 2
   # shellcheck disable=SC2016 # the template is for kubectl, not the shell
-  keys=$(kubectl -n jaeger get secret "$OPENSEARCH_CREDENTIALS_SECRET" --ignore-not-found \
+  keys=$(kubectl -n "$namespace" get secret "$name" --ignore-not-found \
     -o 'go-template={{range $key, $value := .data}}{{if $value}}{{$key}}{{"\n"}}{{end}}{{end}}') ||
-    err "Could not read Secret jaeger/$OPENSEARCH_CREDENTIALS_SECRET"
-  grep -qx password <<<"$keys" ||
-    err "Secret jaeger/$OPENSEARCH_CREDENTIALS_SECRET is missing or has no password; nothing was changed. Create it with scripts/demo/opensearch_security.py bootstrap (docs/releases.md#opensearch-credentials)"
+    err "Could not read Secret $namespace/$name"
+  for key in "$@"; do
+    grep -qxF -- "$key" <<<"$keys" ||
+      err "Secret $namespace/$name is missing or has no value for $key; nothing was changed. Create it with scripts/demo/opensearch_security.py bootstrap (docs/releases.md#opensearch-credentials)"
+  done
 }
 
-# A clean install has just deleted the jaeger namespace and the Secret with it.
-# Only an administrator runs it, so it creates both again before Helm installs
-# Jaeger. The bootstrap keeps an existing Secret and prints no value.
-create_opensearch_credentials() {
-  local context
-  context=$(kubectl config current-context) || err "Could not read the current kubeconfig context"
-  if ! kubectl get namespace jaeger >/dev/null 2>&1; then
-    kubectl create namespace jaeger >/dev/null || err "Could not create the jaeger namespace"
+require_opensearch_credentials() {
+  local row
+  if deploy_opensearch_stack; then
+    for row in "${OPENSEARCH_SECRETS[@]}"; do
+      # shellcheck disable=SC2086 # a row is a list of words
+      require_secret $row
+    done
   fi
+  if deploy_jaeger_stack; then
+    for row in "${JAEGER_SECRETS[@]}"; do
+      # shellcheck disable=SC2086 # a row is a list of words
+      require_secret $row
+    done
+  fi
+}
+
+# The bootstrap needs PyYAML, openssl and helm. A clean install checks them
+# before it deletes anything, because it cannot finish without the bootstrap.
+check_bootstrap_requirements() {
+  python3 "$SCRIPT_DIR/../../scripts/demo/opensearch_security.py" requirements ||
+    err "A clean install needs python3 with PyYAML, openssl and helm for scripts/demo/opensearch_security.py bootstrap; nothing was deleted"
+}
+
+# A clean install has just deleted the opensearch and jaeger namespaces and the
+# Secrets with them. Only an administrator runs it, so it creates both
+# namespaces and the Secrets again before Helm installs anything. The bootstrap
+# keeps an existing Secret and prints no value.
+create_opensearch_credentials() {
+  local context namespace
+  context=$(kubectl config current-context) || err "Could not read the current kubeconfig context"
+  for namespace in opensearch jaeger; do
+    if ! kubectl get namespace "$namespace" >/dev/null 2>&1; then
+      kubectl create namespace "$namespace" >/dev/null || err "Could not create the $namespace namespace"
+    fi
+  done
   python3 "$SCRIPT_DIR/../../scripts/demo/opensearch_security.py" bootstrap --context "$context" ||
     err "Could not create the OpenSearch credentials"
 }
@@ -649,9 +687,10 @@ main() {
   prepare_verified_charts
 
   if [[ "$MODE" == "clean" ]]; then
+    check_bootstrap_requirements
     cleanup
     create_opensearch_credentials
-  elif deploy_jaeger_stack; then
+  else
     require_opensearch_credentials
   fi
 

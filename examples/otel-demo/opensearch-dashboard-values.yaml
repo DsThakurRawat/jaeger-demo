@@ -7,16 +7,36 @@ image:
 
 opensearchHosts: "http://opensearch-cluster-single:9200"
 
+# The Dashboards server signs in to OpenSearch as kibanaserver. The chart reads
+# the user name, the password and the session cookie key from this Secret, which
+# a cluster administrator creates with scripts/demo/opensearch_security.py
+# bootstrap (docs/releases.md#opensearch-credentials). Visitors never use it:
+# each of their requests reaches OpenSearch as the anonymous user.
+opensearchAccount:
+  secret: opensearch-dashboards-account
+
 securityContext:
   runAsUser: 1000
   runAsGroup: 1000
+
+# Lets the workspace-bootstrap container, which runs as group 1000, read its
+# mounted credentials file.
+podSecurityContext:
+  fsGroup: 1000
+
+extraVolumes:
+  - name: workspace-bootstrap-curl
+    secret:
+      secretName: opensearch-workspace-bootstrap-curl
+      defaultMode: 0440
 
 # While Dashboards starts, a placeholder server on port 5601 answers every
 # path with 503. The chart's readiness probe only checks the port, so Helm's
 # --wait returned and the Service routed visitors to a Pod that was not
 # serving yet. The status API answers 200 as soon as the real server runs,
 # whatever state its body reports, so the probe does not follow OpenSearch
-# outages. The null removes the chart's default handler, because a probe
+# outages. status.allowAnonymous below keeps it reachable without a session,
+# which the kubelet and the public health checks do not have. The null removes the chart's default handler, because a probe
 # accepts only one; the chart's timing stays in force. The startup and
 # liveness probes keep the chart's port check: startup includes saved object
 # migrations of no fixed length, and neither probe should restart a Pod that
@@ -31,12 +51,21 @@ config:
   opensearch_dashboards.yml: |
     server.host: 0.0.0.0
     opensearch.hosts: ["http://opensearch-cluster-single:9200"]
-    opensearch.ssl.verificationMode: none
-    opensearch_security.enabled: false
-    # Dashboards is public and OpenSearch has no authentication. The Dev Tools
-    # console would proxy any REST request, including deletes, to the cluster.
+    opensearch.requestHeadersAllowlist: [authorization, securitytenant]
+    # The public route needs no login: a visitor without a session is signed in
+    # as the anonymous user, whose OpenSearch role is read-only
+    # (demo_public_read in opensearch-values.yaml). Dashboards saves objects,
+    # workspaces and settings with the visitor's identity, so OpenSearch
+    # refuses those writes. That role is the control, not a setting here.
+    opensearch_security.auth.anonymous_auth_enabled: true
+    # Workspaces need multitenancy off.
+    opensearch_security.multitenancy.enabled: false
+    opensearch_security.cookie.password: "${COOKIE_PASS}"
+    # /api/status without a session, for the readiness probe and the checks.
+    status.allowAnonymous: true
+    # Still off: the anonymous role could not use either, and neither belongs
+    # in a public demo.
     console.enabled: false
-    # Index Management can also send requests to the cluster.
     opensearch_index_management.enabled: false
     # Explore (the new Discover) runs only inside a workspace, and the workspace
     # UI is built for the new navigation. Setting it as an override also keeps
@@ -54,9 +83,11 @@ config:
 
 # A sidecar keeps the Observability workspace that visitors land in, with an
 # index pattern for the spans Jaeger writes, so Explore can query them at once.
-# With the security plugin disabled every visitor can delete both, and on a
-# fresh install Jaeger writes its first span only after Dashboards is ready, so
-# the sidecar checks every minute instead of once at startup. It never affects
+# Visitors can read both and change neither. The sidecar writes them as the
+# internal user workspace-bootstrap, with credentials it reads from a mounted
+# file ("curl -K"), so they are on no command line. On a fresh install Jaeger
+# writes its first span only after Dashboards is ready, and a reset removes the
+# span indices, so the sidecar checks every minute instead of once at startup. It never affects
 # the Dashboards container's readiness, and every request has a time limit.
 # Logs go to the workspace-bootstrap container, one line per state change.
 extraContainers: |
@@ -70,6 +101,10 @@ extraContainers: |
       runAsNonRoot: true
       runAsUser: 1000
       runAsGroup: 1000
+    volumeMounts:
+      - name: workspace-bootstrap-curl
+        mountPath: /etc/workspace-bootstrap
+        readOnly: true
     resources:
       requests:
         cpu: 10m
@@ -88,7 +123,7 @@ extraContainers: |
         base=http://localhost:5601
         workspace='{"attributes":{"id":"observability","name":"Observability","description":"Search the OpenTelemetry demo spans that Jaeger stores in OpenSearch.","features":["use-case-observability"]},"settings":{}}'
         pattern=jaeger-main-jaeger-span-*
-        req() { curl -fs --connect-timeout 5 --max-time 10 "$@"; }
+        req() { curl -fs -K /etc/workspace-bootstrap/curlrc --connect-timeout 5 --max-time 10 "$@"; }
         ensure_workspace() {
           req "$base/api/workspaces/observability" | grep -q '"success":true' ||
             req -X POST -H 'osd-xsrf: true' -H 'Content-Type: application/json' \

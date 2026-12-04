@@ -247,6 +247,23 @@ testWaitForExpansionRequiresRequestCapacityAndNoConditions() {
   assertContains "$output" "did not finish expanding"
 }
 
+# Both engine reads take the operator's credentials from the file mounted in the
+# OpenSearch container, so no password is an argument.
+testEngineReadsUseTheMountedCredentialsFile() {
+  local check output
+  for check in verify_opensearch_health verify_filesystem_headroom; do
+    output=$(bash -c '
+      source "$1"
+      kubectl() { printf "%s\n" "$*" >&2; printf "%s" "$3"; }
+      jq() { :; }
+      "$2"
+    ' _ "$SCRIPT" "$check" '{}' 2>&1 >/dev/null)
+    assertContains "$check" "$output" "exec opensearch-cluster-single-0 -c opensearch -- curl --fail --silent --show-error -K /usr/share/opensearch/config/operator/curlrc http://127.0.0.1:9200/"
+    assertNotContains "$check" "$output" " -u "
+    assertNotContains "$check" "$output" "--user"
+  done
+}
+
 testFilesystemHeadroomRequiresSizeAndThirtyPercentFree() {
   bash -c '
     source "$1"

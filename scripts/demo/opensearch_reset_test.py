@@ -65,8 +65,9 @@ class Cluster:
             if self.rollout_error:
                 raise subprocess.CalledProcessError(1, args, stderr="rollout failed")
             return self.answer(args)
+        # Every request reads the operator's credentials file inside the container; none carries a password.
         prefix = ["kubectl", "-n", "opensearch", "exec", "opensearch-cluster-single-0", "-c", "opensearch", "--",
-                  "curl", "-fsS", "--max-time", "60", "-X"]
+                  "curl", "-fsS", "--max-time", "60", "-K", "/usr/share/opensearch/config/operator/curlrc", "-X"]
         assert args[:len(prefix)] == prefix and len(args) == len(prefix) + 2, args
         method, url = args[-2:]
         assert url.startswith("http://localhost:9200/"), url
