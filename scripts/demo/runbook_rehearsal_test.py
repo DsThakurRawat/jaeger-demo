@@ -99,6 +99,85 @@ class SettleGeneratorsTest(unittest.TestCase):
         self.assertEqual(budgets, [30, 23])
 
 
+class PlanWhenSettledTest(unittest.TestCase):
+    """A plan that the walk applies is read only once no old generator Pod can still go (#166, #235)."""
+
+    def plan(self, states, timeout=120):
+        """Run plan_when_settled over successive {namespace: Deployment} states; returns the events."""
+        clock = Clock()
+        polls = iter(states)
+        events = []
+        current = {}
+
+        def read(ns, seconds):
+            if not events or events[-1][1] == "jaeger":
+                current.update(next(polls))
+            events.append(("read", ns, current[ns]["status"].get("terminatingReplicas")))
+            return current[ns]
+
+        def block(key, **variables):
+            events.append(("block", key, variables))
+            return "the block's result"
+
+        def settle(read):
+            return exercise.settle_generators(read, timeout=timeout, clock=clock, sleep=clock.sleep)
+
+        try:
+            result = exercise.plan_when_settled(block, read, "ownership-plan", "jaeger", settle=settle)
+        except AssertionError as error:
+            result = error
+        return events, result, clock
+
+    def test_the_default_wait_is_the_generator_settle(self):
+        self.assertIs(exercise.plan_when_settled.__defaults__[0], exercise.settle_generators)
+
+    def test_a_settled_cluster_is_planned_at_once_and_the_block_result_is_returned(self):
+        events, result, clock = self.plan([{"default": deployment(terminating=0), "jaeger": deployment(terminating=0)}])
+        self.assertEqual(events, [("read", "default", 0), ("read", "jaeger", 0),
+                                  ("block", "ownership-plan", {"ns": "jaeger"})])
+        self.assertEqual(result, "the block's result")
+        self.assertEqual(clock.sleeps, [])
+
+    def test_the_plan_waits_for_the_old_generator_pod_of_the_fixture_restart(self):
+        # The failure of #235: the jaeger generator was restarted about 30 seconds before its
+        # adoption plan, and its old Pod went between the plan block and the apply block.
+        events, _, clock = self.plan([
+            {"default": deployment(terminating=0), "jaeger": deployment(terminating=1)},
+            {"default": deployment(terminating=0), "jaeger": deployment(terminating=1)},
+            {"default": deployment(terminating=0), "jaeger": deployment(terminating=0)},
+        ])
+        self.assertEqual([event[0] for event in events], ["read"] * 6 + ["block"])
+        self.assertEqual(events[-3:], [("read", "default", 0), ("read", "jaeger", 0),
+                                       ("block", "ownership-plan", {"ns": "jaeger"})])
+        self.assertEqual(clock.sleeps, [2, 2])
+
+    def test_no_plan_is_made_while_a_generator_never_settles(self):
+        events, result, _ = self.plan([{"default": deployment(), "jaeger": deployment(terminating=1)}] * 10, timeout=10)
+        self.assertIsInstance(result, AssertionError)
+        self.assertIn("did not settle within 10s: ['jaeger']", str(result))
+        self.assertNotIn("block", [event[0] for event in events])
+
+    def test_the_walk_makes_every_plan_through_the_wait(self):
+        source = Path(exercise.__file__).read_text()
+        walk = source[source.index("def exercise("):]
+        plans = sorted(key for key in exercise.BLOCKS if key.endswith("-plan"))
+        self.assertEqual(plans, ["deadopt-plan", "ownership-plan"])
+        # No plan block is run directly, and the walk has no other wait to fall out of step with.
+        self.assertEqual(re.findall(r'\bblock\(\s*"([\w-]+-plan)"', walk), [])
+        self.assertNotIn("settle_generators(", walk)
+        # Adoption, de-adoption, and the plan that shows de-adoption left every object unowned.
+        calls = re.findall(r'plan_when_settled\(block, generator, "([\w-]+)", ns\)', walk)
+        self.assertEqual(calls, ["ownership-plan", "deadopt-plan", "ownership-plan"])
+        self.assertEqual(walk.count("plan_when_settled("), len(calls))
+        # Each apply block follows a plan made through the wait, with no other block in between.
+        for plan, apply in (("ownership-plan", "ownership-apply"), ("deadopt-plan", "deadopt-apply")):
+            planned = walk.index(f'plan_when_settled(block, generator, "{plan}", ns)')
+            applied = walk.index(f'block("{apply}", ns=ns)')
+            self.assertLess(planned, applied)
+            self.assertNotIn("block(", walk[planned:applied].replace("plan_when_settled(block,", ""))
+            self.assertEqual(walk.count(f'block("{apply}"'), 1)
+
+
 class ScriptsEngineGuardTest(unittest.TestCase):
     """The walk keeps its kind demonstration of the scripts engine's companion guard (#158)."""
 
