@@ -22,6 +22,15 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
 
 ## 2026-12-05
 
+### Added
+
+- The read-only `Pin refresh patch` job builds, for a Renovate chart or tool
+  version update, the refreshed chart archive lock, chart object inventory, tool
+  checksums and a changelog entry, and attaches them as a patch. A maintainer
+  reviews, commits and pushes it; the job holds no secret and cannot write
+  ([#234](https://github.com/jaegertracing/jaeger-demo/pull/234),
+  fixes [#233](https://github.com/jaegertracing/jaeger-demo/issues/233)).
+
 ### Changed
 
 - `docs/MIGRATION.md` records the maintainer's acceptance of phase 7, the
@@ -46,6 +55,11 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
   provides the check
   ([#232](https://github.com/jaegertracing/jaeger-demo/pull/232),
   fixes [#209](https://github.com/jaegertracing/jaeger-demo/issues/209)).
+
+- `chart_objects.py` exits with status 3, no longer 1, when every object has its
+  record and only the rendered CRD names differ from the deployer role's named
+  grant, so that a caller can tell a written inventory from a failed run
+  ([#234](https://github.com/jaegertracing/jaeger-demo/pull/234)).
 
 ### Fixed
 

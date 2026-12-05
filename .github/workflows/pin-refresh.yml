@@ -1,0 +1,70 @@
+# Copyright (c) 2026 The Jaeger Authors.
+# SPDX-License-Identifier: Apache-2.0
+
+# Builds, for a Renovate pull request that moves a chart or tool version, the
+# refreshed lock files, inventory and changelog entry, and attaches them as a
+# patch. A maintainer reviews, commits and pushes it
+# (CONTRIBUTING.md#completing-a-renovate-update). Nothing here can write to a
+# repository: the token is read-only, no secret is used, and the job never
+# commits or pushes.
+name: Pin refresh
+
+on:
+  pull_request:
+    paths:
+    - helmfile.yaml
+    - examples/oci/deploy-all.sh
+    - examples/otel-demo/deploy-all.sh
+    - scripts/demo/helmfile-tools.lock.json
+    - scripts/demo/jaeger-chart.sh
+
+permissions:
+  contents: read
+
+# Not the default `bash -e`: with pipefail, a failed refresh fails the step it is piped from.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: pin-refresh-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  patch:
+    name: Pin refresh patch
+    # A contributor runs the same commands locally and commits the result.
+    if: github.event.pull_request.user.login == 'renovate-bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    # The head, not the merge commit: the patch has to apply to the bot's branch.
+    - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha }}
+        persist-credentials: false
+    - name: Install the constrained YAML dependency
+      run: python3 -m pip install -c scripts/demo/oci-cli-constraints.txt PyYAML
+    - name: Refresh the stale locations and write the patch
+      id: refresh
+      env:
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        if [ ! -f scripts/demo/pin_refresh.py ]; then
+          echo "::notice::This branch was cut before the refresh tool reached main. If nobody but Renovate has pushed to it, tick the rebase checkbox in the pull request. Otherwise follow CONTRIBUTING.md by hand."
+          exit 0
+        fi
+        python3 scripts/demo/pin_refresh.py --pr "$PR_NUMBER" --run "$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
+        git diff --binary > "$RUNNER_TEMP/pin-refresh.patch"
+        if [ -s "$RUNNER_TEMP/pin-refresh.patch" ]; then
+          echo "patch=true" >> "$GITHUB_OUTPUT"
+          echo "::notice::A patch with the refreshed files is attached to this run. The summary has the commands."
+        fi
+    - name: Upload the patch
+      if: steps.refresh.outputs.patch == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: pin-refresh-patch
+        path: ${{ runner.temp }}/pin-refresh.patch
+        if-no-files-found: error
+        retention-days: 14

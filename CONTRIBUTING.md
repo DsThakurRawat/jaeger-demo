@@ -209,35 +209,74 @@ send it as `Authorization: Bearer <token>` to
 `https://ghcr.io/v2/jkroepke/kube-webhook-certgen/manifests/<tag>`. A chart or tool
 version update also leaves a
 [second location](#dependency-pins-with-a-second-location) stale, and its checks fail
-until a maintainer pushes the refreshed files to the bot's branch. That step is
-manual on purpose. The hosted app runs no repository command
+until a maintainer pushes the refreshed files to the bot's branch. CI builds those
+files; the push stays with a maintainer. The hosted app runs no repository command
 ([post-upgrade tasks](https://docs.renovatebot.com/configuration-options/#postupgradetasks)
-are blocked there by default). Its branches are on the bot's fork, which a workflow
-of this repository cannot push to. The changelog entry needs a maintainer's push in
-any case.
+are blocked there by default), and its branches are on the bot's fork, which a
+workflow of this repository cannot push to.
 
-1. Check out the bot's branch. The bot allows maintainer edits, and `gh pr checkout`
-   sets the branch up to push to its fork:
+The `Pin refresh patch` job of
+[pin-refresh.yml](.github/workflows/pin-refresh.yml) runs on each Renovate PR that
+changes `helmfile.yaml`, a `deploy-all.sh`, `scripts/demo/helmfile-tools.lock.json`
+or `scripts/demo/jaeger-chart.sh`. On the PR head it runs
+`python3 scripts/demo/pin_refresh.py`, which refreshes the files of the table in
+step 2 and adds a changelog entry that names each moved pin, and it uploads the diff
+as the artifact `pin-refresh-patch`. The job reads the repository and nothing else:
+it holds no secret and cannot commit, push or comment. It passes whether or not it
+found something to refresh, and it fails when a refresh command fails or a file
+other than the four below changed.
+
+1. Open the `Pin refresh patch` check of the PR. Its summary lists what the refresh
+   changed and has these commands with the run and the commit it ran on filled in.
+   They check out the bot's branch, download the patch and stage it. Read it before
+   you commit it:
 
    ```bash
+   bash -euo pipefail <<'EOF'
    gh pr checkout <number>
+   if [ "$(git rev-parse HEAD)" != <commit> ]; then
+     echo "HEAD is not <commit>, the commit this patch was built on." >&2
+     exit 1
+   fi
+   dir=$(mktemp -d)
+   gh run download <run> --repo jaegertracing/jaeger-demo --name pin-refresh-patch --dir "$dir"
+   git apply --stat "$dir/pin-refresh.patch"
+   git apply --index "$dir/pin-refresh.patch"
+   EOF
+   git diff --cached
    ```
 
-   Until someone else pushes to the branch, Renovate recreates it when it conflicts
-   with `main` or a newer version passes the release age. If the PR head moved before
-   your push, check it out again and repeat the next step.
+   A patch belongs to the commit it was built on. When Renovate updates the PR after
+   the run, the lock files it left alone still take an older patch cleanly, with the
+   previous version's checksums and changelog entry. The commands therefore apply
+   nothing unless the branch is at that commit; use the summary of the PR's latest
+   `Pin refresh` run instead.
 
-2. Refresh what the update left stale, and review the diff.
+   The bot allows maintainer edits, and `gh pr checkout` sets the branch up to push
+   to its fork. The patch touches at most `CHANGELOG.md`,
+   `scripts/demo/chart-archives.lock.json`, `ops/rbac/chart-objects.json` and
+   `scripts/demo/helmfile-tools.lock.json`; do not apply one that touches anything
+   else. It applies to the head it was built on. Until someone else pushes to the
+   branch, Renovate recreates it when it conflicts with `main` or a newer version
+   passes the release age, and each new head gets a new run and a new patch.
 
-   | The PR changes | Run | Commit |
-   | --- | --- | --- |
-   | A chart version in `helmfile.yaml` and its `deploy-all.sh` | `python3 scripts/utils/update-chart-archives.py`, then `python3 scripts/demo/helmfile_tools.py run -- python3 scripts/demo/chart_objects.py --write` | `scripts/demo/chart-archives.lock.json` and `ops/rbac/chart-objects.json` |
-   | A tool version in `scripts/demo/helmfile-tools.lock.json` | `python3 scripts/demo/helmfile_tools.py refresh <tool>` with `helm`, `helmfile`, `helm-diff` or `kubeconform`, then `make helmfile-tools` | The lock. For Helm, also each literal that `scripts/demo/version_literals_test.py` lists. For helm-diff, also the release named in `scripts/demo/deployer_access.py`, once its requests are read again; `scripts/demo/deployer_access_test.py` fails until then |
-   | The Jaeger chart commit in `scripts/demo/jaeger-chart.sh` | First, by hand, the `jaegerDependencies` of the chart lock when the commit changes the chart's `Chart.lock`: the inventory command builds the chart and fails while its dependencies differ from that list. Then the same `chart_objects.py` command with `--check`, and `--write` only when it lists objects | The chart lock when its dependencies changed, and `ops/rbac/chart-objects.json` when the render changed |
+2. Review the diff, and finish what the patch does not cover. The table has the
+   command the job ran for each kind of update; run it by hand when a run has no
+   patch, for example on a branch cut before the job existed.
+
+   | The PR changes | The job runs | In the patch | Still by hand |
+   | --- | --- | --- | --- |
+   | A chart version in `helmfile.yaml` and its `deploy-all.sh` | `python3 scripts/utils/update-chart-archives.py`, then `python3 scripts/demo/helmfile_tools.py run -- python3 scripts/demo/chart_objects.py --write` | `scripts/demo/chart-archives.lock.json` and `ops/rbac/chart-objects.json` | A role change, when the inventory gained records |
+   | A tool version in `scripts/demo/helmfile-tools.lock.json` | `python3 scripts/demo/helmfile_tools.py refresh <tool>` with `helm`, `helmfile`, `helm-diff` or `kubeconform`, then the inventory command above | The lock's checksums | For Helm, each literal that `scripts/demo/version_literals_test.py` lists. For helm-diff, the release named in `scripts/demo/deployer_access.py`, once its requests are read again; `scripts/demo/deployer_access_test.py` fails until then |
+   | The Jaeger chart commit in `scripts/demo/jaeger-chart.sh` | The inventory command above | `ops/rbac/chart-objects.json` when the render changed | The changelog entry. When the commit changes the chart's `Chart.lock`, also the `jaegerDependencies` of the chart lock, first: the inventory command builds the chart and fails while its dependencies differ from that list, so the job fails and attaches no patch until they are pushed |
+
+   Run `make helmfile-tools` after a tool version update: it downloads the new
+   archives against the refreshed checksums and starts each tool.
 
    New records in `ops/rbac/chart-objects.json` mean the chart added or renamed
-   objects. `--write` removes no record and exits non-zero when the CRD names
-   changed; the chart objects entry of
+   objects. `--write` removes no record. When the CRD names changed it still writes
+   the inventory and exits with status 3, and the job summary says that the named
+   grant has to change; the chart objects entry of
    [dependency pins with a second location](#dependency-pins-with-a-second-location)
    has the rest. If the deployer role has to change, change `ops/rbac/deployer.yaml`
    in the PR until `scripts/demo/deployer_access_test.py` passes. An administrator
@@ -254,8 +293,13 @@ any case.
    git grep -nF '<old version>'
    ```
 
-3. Add the [changelog](#changelog) entry to `CHANGELOG.md`: under `Changed`, the
-   old and the new version, what the next deployment replaces, and the PR link.
+3. Finish the [changelog](#changelog) entry in `CHANGELOG.md`. The patch adds one
+   under `Changed` and the UTC date of the run that names the old and the new
+   version and links the PR. Add what the next deployment replaces, and move the
+   entry if the merge lands on a later date. The job adds no entry when the
+   changelog already links the PR or when no lock names a new version. When `main`
+   gains a section for the same date before the merge, updating the branch
+   conflicts in `CHANGELOG.md`; keep both entries under the one date heading.
 
 4. Commit with `git commit -s`, run the checks and push:
 

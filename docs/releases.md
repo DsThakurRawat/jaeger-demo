@@ -193,7 +193,8 @@ upstream `main` when it starts and uses the reviewed configuration on main.
 Renovate proposes chart, image and dependency changes for maintainer review, with
 a seven-day release-age policy and manual merges, and the next daily run applies
 what was merged. A chart or tool version update cannot merge until a maintainer
-pushes the refreshed lock files and the changelog entry to the bot's branch
+pushes the refreshed lock files and the changelog entry to the bot's branch. CI
+builds them as a patch for that push
 ([completing a Renovate update](../CONTRIBUTING.md#completing-a-renovate-update)). Unchanged storage, monitoring and sample-application inputs retain
 their current releases.
 

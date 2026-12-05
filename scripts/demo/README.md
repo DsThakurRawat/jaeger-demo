@@ -7,7 +7,8 @@ SPDX-License-Identifier: Apache-2.0
 
 Renovate proposes updates for the two hosted demo directories on every run of its hosted app, with no schedule
 restriction in `renovate.json`. Releases must be at least seven days old, and maintainers review
-every update; a chart or tool version update also needs a maintainer's push
+every update; a chart or tool version update also needs a maintainer's push of the
+refreshed lock files, which `pin_refresh.py` builds in CI as a patch
 ([completing a Renovate update](../../CONTRIBUTING.md#completing-a-renovate-update)). OpenSearch and Dashboards remain a matched chart pair. Other updates
 are grouped by deployment component. Charts own their bundled image versions;
 direct image overrides and load-generator requirements are tracked separately.
