@@ -31,6 +31,13 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
   ([#241](https://github.com/jaegertracing/jaeger-demo/pull/241),
   refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
 
+- `docs/MIGRATION.md` records the two rollouts for the OpenSearch credentials and
+  the read-only Dashboards, of December 3 and 4, and the scheduled run of
+  December 5 that followed them, with the limits of that evidence and what is
+  still open
+  ([#240](https://github.com/jaegertracing/jaeger-demo/pull/240),
+  refs [#42](https://github.com/jaegertracing/jaeger-demo/issues/42)).
+
 ### Fixed
 
 - The Helmfile runbook rehearsal in the `operations` CI job no longer fails now
