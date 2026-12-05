@@ -61,6 +61,14 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
   grant, so that a caller can tell a written inventory from a failed run
   ([#234](https://github.com/jaegertracing/jaeger-demo/pull/234)).
 
+- The kube-prometheus-stack chart pin moves from 93.9.0 to 93.11.1, with the
+  Grafana chart 14.6.1. The next deployment replaces Grafana 13.3.1 with 13.3.2
+  and Alertmanager v0.35.0 with v0.35.1, and updates the bundled dashboards. The
+  Grafana chart's liveness probe moves from `/api/health` to `/healthz`; under the
+  demo's sub-path Grafana answers `/healthz` with a redirect, so the probe now
+  checks `/grafana/healthz`. The operator, CRDs and deployer role are unchanged
+  ([#230](https://github.com/jaegertracing/jaeger-demo/pull/230)).
+
 ### Fixed
 
 - The Helmfile runbook rehearsal in the `operations` CI job no longer fails now
