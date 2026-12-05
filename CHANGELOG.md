@@ -33,6 +33,14 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
 
 ### Changed
 
+- The two hosted HotROD trace generators are one parameterized standard-library
+  script, `examples/trace-generator/generate_traces.py`, so the pods no longer
+  install `requests` at startup. Each stack keeps its target URL and request
+  interval through its Deployment's `TARGET_URL` and `SLEEP_SECONDS`: the OCI
+  stack dispatches to `jaeger-hotrod.default` every 10s, the OTel stack to
+  `jaeger-hotrod.jaeger` every 5s
+  ([#176](https://github.com/jaegertracing/jaeger-demo/pull/176),
+  refs [#221](https://github.com/jaegertracing/jaeger-demo/issues/221)).
 - `docs/MIGRATION.md` records the maintainer's acceptance of phase 7, the
   Helmfile cutover, and ticks its three exit criteria. The post-adoption
   refactors of phase 8 may now start. Where the private release record is kept

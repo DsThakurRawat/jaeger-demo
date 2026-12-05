@@ -11,7 +11,8 @@ every update; a chart or tool version update also needs a maintainer's push of t
 refreshed lock files, which `pin_refresh.py` builds in CI as a patch
 ([completing a Renovate update](../../CONTRIBUTING.md#completing-a-renovate-update)). OpenSearch and Dashboards remain a matched chart pair. Other updates
 are grouped by deployment component. Charts own their bundled image versions;
-direct image overrides and load-generator requirements are tracked separately.
+direct image overrides are tracked separately. The shared trace generator is
+standard-library Python and has no tracked requirements.
 OpenSearch stays within its configured major line until a reviewed migration or
 compatibility change updates that constraint. The OpenTelemetry Demo chart owns
 its PostgreSQL and Valkey images.
