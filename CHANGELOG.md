@@ -22,6 +22,15 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
 
 ## 2026-12-05
 
+### Added
+
+- The read-only `Pin refresh patch` job builds, for a Renovate chart or tool
+  version update, the refreshed chart archive lock, chart object inventory, tool
+  checksums and a changelog entry, and attaches them as a patch. A maintainer
+  reviews, commits and pushes it; the job holds no secret and cannot write
+  ([#234](https://github.com/jaegertracing/jaeger-demo/pull/234),
+  fixes [#233](https://github.com/jaegertracing/jaeger-demo/issues/233)).
+
 ### Changed
 
 - The two hosted HotROD trace generators are one parameterized standard-library
@@ -38,6 +47,46 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
   and for how long stays open
   ([#241](https://github.com/jaegertracing/jaeger-demo/pull/241),
   refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
+
+- `docs/MIGRATION.md` records the two rollouts for the OpenSearch credentials and
+  the read-only Dashboards, of December 3 and 4, and the scheduled run of
+  December 5 that followed them, with the limits of that evidence and what is
+  still open
+  ([#240](https://github.com/jaegertracing/jaeger-demo/pull/240),
+  refs [#42](https://github.com/jaegertracing/jaeger-demo/issues/42)).
+
+- `CONTRIBUTING.md` has the procedure for completing a Renovate chart or tool
+  version update: the lock and inventory refresh a maintainer pushes to the bot's
+  branch, the changelog entry, and who can approve after that push. A
+  `renovate.json` rule no longer describes a daily check against a monthly
+  schedule the file never set; the docs now say that the hosted app's run cadence
+  provides the check
+  ([#232](https://github.com/jaegertracing/jaeger-demo/pull/232),
+  fixes [#209](https://github.com/jaegertracing/jaeger-demo/issues/209)).
+
+- `chart_objects.py` exits with status 3, no longer 1, when every object has its
+  record and only the rendered CRD names differ from the deployer role's named
+  grant, so that a caller can tell a written inventory from a failed run
+  ([#234](https://github.com/jaegertracing/jaeger-demo/pull/234)).
+
+- The kube-prometheus-stack chart pin moves from 93.9.0 to 93.11.1, with the
+  Grafana chart 14.6.1. The next deployment replaces Grafana 13.3.1 with 13.3.2
+  and Alertmanager v0.35.0 with v0.35.1, and updates the bundled dashboards. The
+  Grafana chart's liveness probe moves from `/api/health` to `/healthz`; under the
+  demo's sub-path Grafana answers `/healthz` with a redirect, so the probe now
+  checks `/grafana/healthz`. The operator, CRDs and deployer role are unchanged
+  ([#230](https://github.com/jaegertracing/jaeger-demo/pull/230)).
+
+### Fixed
+
+- The Helmfile runbook rehearsal in the `operations` CI job no longer fails now
+  and then at `ownership-apply` for `jaeger`. It reads every ownership plan,
+  for adoption and de-adoption, only once the trace generators' old Pods have
+  finished terminating; before, only de-adoption waited. The runbook, the
+  planner and the patch script are unchanged: a plan that is stale is still
+  refused without a write
+  ([#236](https://github.com/jaegertracing/jaeger-demo/pull/236),
+  fixes [#235](https://github.com/jaegertracing/jaeger-demo/issues/235)).
 
 ## 2026-12-04
 

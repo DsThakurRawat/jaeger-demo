@@ -29,7 +29,10 @@ Remove such a record by hand once no release needs it.
 
 `--check` and `--write` also render the Helmfile releases with `--include-crds`
 and fail when the CRD names differ from the named CRD `get` grant in
-ops/rbac/deployer.yaml, which scripts/demo/live_drift.py reads them with.
+ops/rbac/deployer.yaml, which scripts/demo/live_drift.py reads them with. When
+that is the only difference left, after `--write` has written the inventory, the
+exit status is 3. Status 1 means records are missing or the run failed, and 2
+that an input could not be read.
 """
 
 import argparse
@@ -48,6 +51,10 @@ import pr_render_diff as render_diff
 ROOT = Path(__file__).resolve().parents[2]
 INVENTORY = ROOT / "ops/rbac/chart-objects.json"
 TOOLS = Path(__file__).with_name("helmfile-tools.lock.json")
+# The exit status when every object has its record, written first under --write, and only the CRD names differ
+# from the named grant. Not 1: an uncaught error and the pinned tools wrapper exit 1, and pin_refresh.py has to
+# tell an inventory that was written from a run that failed.
+CRD_DRIFT_ONLY = 3
 # Where make validate (equivalence.py) also pulls the lock-verified archives.
 ARCHIVES = ".tools/chart-archives"
 PROCEDURE = "docs/deployer-access.md#changing-the-role"
@@ -392,7 +399,7 @@ def main(argv=None, out=sys.stdout, root=ROOT):
               "and MONITORING_CRDS in scripts/demo/deployer_access.py together: " + PROCEDURE, file=sys.stderr)
     if not (missing or hooks or stale):
         print("\nEvery rendered object and Helmfile release has a reviewed record.", file=out)
-        return int(crd_drift)
+        return CRD_DRIFT_ONLY if crd_drift else 0
     if args.write:
         count = rewrite(document, found)
         if stale:
@@ -403,7 +410,7 @@ def main(argv=None, out=sys.stdout, root=ROOT):
               "scripts/demo/deployer_access_test.py: it fails when ops/rbac/deployer.yaml does not cover the new\n"
               "objects. A change to that role is an access change that an administrator applies before the\n"
               "next deployment: " + PROCEDURE, file=out)
-        return int(crd_drift)
+        return CRD_DRIFT_ONLY if crd_drift else 0
     print("\nThe pinned charts and " + str(path.relative_to(root)) + " differ. Run\n"
           "  python3 scripts/demo/chart_objects.py --write\n"
           "and review each record. Then run scripts/demo/deployer_access_test.py: it fails when\n"

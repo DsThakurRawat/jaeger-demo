@@ -174,10 +174,160 @@ make renovate-discovery
 ```
 
 The script runs the configuration validator, the extraction, and the checker. Set
-`CONTAINER_ENGINE=podman` to use Podman instead of Docker. Renovate considers hosted updates daily, waits
-seven days, and never automerges them. Preserve paired OpenSearch/Dashboards 3.x
-updates. Do not duplicate dependency
-bumps already managed by automation.
+`CONTAINER_ENGINE=podman` to use Podman instead of Docker. Preserve paired
+OpenSearch/Dashboards 3.x updates. Do not duplicate dependency bumps already managed
+by automation.
+
+## Completing a Renovate update
+
+Renovate runs as Mend's hosted app, through the organization's `forking-renovate`
+installation, which works from the bot's own fork. `renovate.json` restricts no
+update to a schedule: the repository default and the rule for the hosted demo paths
+are both `at any time`, so every run of the app can raise an update. Mend starts
+those runs, not this repository. Its
+[plan table](https://docs.renovatebot.com/mend-hosted/overview/#resources-and-scheduling)
+lists a run every four hours for an active repository on the community plans, and
+that is what makes the check daily or better. Each Renovate PR links the job log of
+the runs that happened. A release is proposed once it is seven days old, a fix for
+a vulnerability alert at once, and nothing is automerged.
+
+An image tag, digest or requirements update needs only its changelog entry. Two
+hook images in `examples/oci/monitoring-values.yaml` are the exception:
+`renovate.json` disables their tag updates, so Renovate raises their digests only.
+The kubectl tag moves with the Kubernetes pins that
+`scripts/demo/version_literals_test.py` lists. The `kube-webhook-certgen` tag moves
+with the kube-prometheus-stack chart: `scripts/demo/oci_test.py` fails until it
+equals the chart's default, so change it in the chart update's PR. Both values are
+`tag@sha256:...` pins, and the digest decides what is pulled: change the digest
+with the tag, or the old image still deploys. No test checks that the digest
+belongs to the tag. The registry returns the digest of a tag's multi-architecture
+index in the `docker-content-digest` header of
+`curl -fsSIL -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' https://registry.k8s.io/v2/kubectl/manifests/<tag>`.
+For `ghcr.io/jkroepke/kube-webhook-certgen`, first take an anonymous token from
+`https://ghcr.io/token?scope=repository:jkroepke/kube-webhook-certgen:pull` and
+send it as `Authorization: Bearer <token>` to
+`https://ghcr.io/v2/jkroepke/kube-webhook-certgen/manifests/<tag>`. A chart or tool
+version update also leaves a
+[second location](#dependency-pins-with-a-second-location) stale, and its checks fail
+until a maintainer pushes the refreshed files to the bot's branch. CI builds those
+files; the push stays with a maintainer. The hosted app runs no repository command
+([post-upgrade tasks](https://docs.renovatebot.com/configuration-options/#postupgradetasks)
+are blocked there by default), and its branches are on the bot's fork, which a
+workflow of this repository cannot push to.
+
+The `Pin refresh patch` job of
+[pin-refresh.yml](.github/workflows/pin-refresh.yml) runs on each Renovate PR that
+changes `helmfile.yaml`, a `deploy-all.sh`, `scripts/demo/helmfile-tools.lock.json`
+or `scripts/demo/jaeger-chart.sh`. On the PR head it runs
+`python3 scripts/demo/pin_refresh.py`, which refreshes the files of the table in
+step 2 and adds a changelog entry that names each moved pin, and it uploads the diff
+as the artifact `pin-refresh-patch`. The job reads the repository and nothing else:
+it holds no secret and cannot commit, push or comment. It passes whether or not it
+found something to refresh, and it fails when a refresh command fails or a file
+other than the four below changed.
+
+1. Open the `Pin refresh patch` check of the PR. Its summary lists what the refresh
+   changed and has these commands with the run and the commit it ran on filled in.
+   They check out the bot's branch, download the patch and stage it. Read it before
+   you commit it:
+
+   ```bash
+   bash -euo pipefail <<'EOF'
+   gh pr checkout <number>
+   if [ "$(git rev-parse HEAD)" != <commit> ]; then
+     echo "HEAD is not <commit>, the commit this patch was built on." >&2
+     exit 1
+   fi
+   dir=$(mktemp -d)
+   gh run download <run> --repo jaegertracing/jaeger-demo --name pin-refresh-patch --dir "$dir"
+   git apply --stat "$dir/pin-refresh.patch"
+   git apply --index "$dir/pin-refresh.patch"
+   EOF
+   git diff --cached
+   ```
+
+   A patch belongs to the commit it was built on. When Renovate updates the PR after
+   the run, the lock files it left alone still take an older patch cleanly, with the
+   previous version's checksums and changelog entry. The commands therefore apply
+   nothing unless the branch is at that commit; use the summary of the PR's latest
+   `Pin refresh` run instead.
+
+   The bot allows maintainer edits, and `gh pr checkout` sets the branch up to push
+   to its fork. The patch touches at most `CHANGELOG.md`,
+   `scripts/demo/chart-archives.lock.json`, `ops/rbac/chart-objects.json` and
+   `scripts/demo/helmfile-tools.lock.json`; do not apply one that touches anything
+   else. It applies to the head it was built on. Until someone else pushes to the
+   branch, Renovate recreates it when it conflicts with `main` or a newer version
+   passes the release age, and each new head gets a new run and a new patch.
+
+2. Review the diff, and finish what the patch does not cover. The table has the
+   command the job ran for each kind of update; run it by hand when a run has no
+   patch, for example on a branch cut before the job existed.
+
+   | The PR changes | The job runs | In the patch | Still by hand |
+   | --- | --- | --- | --- |
+   | A chart version in `helmfile.yaml` and its `deploy-all.sh` | `python3 scripts/utils/update-chart-archives.py`, then `python3 scripts/demo/helmfile_tools.py run -- python3 scripts/demo/chart_objects.py --write` | `scripts/demo/chart-archives.lock.json` and `ops/rbac/chart-objects.json` | A role change, when the inventory gained records |
+   | A tool version in `scripts/demo/helmfile-tools.lock.json` | `python3 scripts/demo/helmfile_tools.py refresh <tool>` with `helm`, `helmfile`, `helm-diff` or `kubeconform`, then the inventory command above | The lock's checksums | For Helm, each literal that `scripts/demo/version_literals_test.py` lists. For helm-diff, the release named in `scripts/demo/deployer_access.py`, once its requests are read again; `scripts/demo/deployer_access_test.py` fails until then |
+   | The Jaeger chart commit in `scripts/demo/jaeger-chart.sh` | The inventory command above | `ops/rbac/chart-objects.json` when the render changed | The changelog entry. When the commit changes the chart's `Chart.lock`, also the `jaegerDependencies` of the chart lock, first: the inventory command builds the chart and fails while its dependencies differ from that list, so the job fails and attaches no patch until they are pushed |
+
+   Run `make helmfile-tools` after a tool version update: it downloads the new
+   archives against the refreshed checksums and starts each tool.
+
+   New records in `ops/rbac/chart-objects.json` mean the chart added or renamed
+   objects. `--write` removes no record. When the CRD names changed it still writes
+   the inventory and exits with status 3, and the job summary says that the named
+   grant has to change; the chart objects entry of
+   [dependency pins with a second location](#dependency-pins-with-a-second-location)
+   has the rest. If the deployer role has to change, change `ops/rbac/deployer.yaml`
+   in the PR until `scripts/demo/deployer_access_test.py` passes. An administrator
+   applies it after the merge and before the next scheduled run
+   ([changing the role](docs/deployer-access.md#changing-the-role)).
+
+   No test covers prose. Search for the old version and correct each place that
+   describes the current pin, such as the toolchain versions in `docs/releases.md`,
+   the values URL at the top of `examples/otel-demo/otel-demo-values.yaml` and the
+   object counts in this file. Leave the changelog and the dated records in
+   `docs/MIGRATION.md` as they are:
+
+   ```bash
+   git grep -nF '<old version>'
+   ```
+
+3. Finish the [changelog](#changelog) entry in `CHANGELOG.md`. The patch adds one
+   under `Changed` and the UTC date of the run that names the old and the new
+   version and links the PR. Add what the next deployment replaces, and move the
+   entry if the merge lands on a later date. The job adds no entry when the
+   changelog already links the PR or when no lock names a new version. When `main`
+   gains a section for the same date before the merge, updating the branch
+   conflicts in `CHANGELOG.md`; keep both entries under the one date heading.
+
+4. Commit with `git commit -s`, run the checks and push:
+
+   ```bash
+   make lint
+   make test
+   python3 scripts/demo/changelog_check.py origin/main HEAD
+   git push
+   ```
+
+5. Keep the branch current yourself from here. After a push by anyone else, Renovate
+   [stops updating the branch](https://docs.renovatebot.com/updating-rebasing/#no-rebasing-if-you-have-made-edits).
+   Use `gh pr update-branch <number>` when `main` moves. Do not tick the rebase
+   checkbox in the PR body: Renovate then recreates the branch without your commits.
+
+6. Get a review from another maintainer. Branch protection on `main` requires an
+   approval from someone other than the last pusher, so the maintainer who pushed
+   cannot approve the PR. Without a second code owner, a maintainer on the rule's
+   review bypass list merges it; the required checks still apply. Read the rule
+   with `gh api repos/jaegertracing/jaeger-demo/branches/main/protection`.
+
+7. Squash-merge under a subject in the repository's form. Renovate's titles are not
+   capitalized after the prefix, so set it, for example
+   `chore(deps): Update kube-prometheus-stack to 93.9.0`.
+
+A merge is not a deployment. The next scheduled run applies a merged chart change
+unattended; to upgrade under review instead, pause the schedule before merging
+([daily component updates](docs/releases.md#daily-component-updates)).
 
 ## Production changes
 

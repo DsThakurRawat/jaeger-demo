@@ -27,7 +27,8 @@ apply and a second no-op apply with unchanged identities; a failed release refus
 and recovered by rollback; a pending release refused and recovered; a rollback to a revision
 recorded by a digest-mode apply, its two refusals, and the next apply that undoes it; an
 immutable StatefulSet field repaired by an orphan delete and a sync that keeps the Pod and the
-claim; and de-adoption of every namespace.
+claim; and de-adoption of every namespace. Each ownership plan is read once no restarted
+trace generator still has an old Pod (plan_when_settled), so the plan is not stale when applied.
 
 The scripts engine's guard runs on the same cluster as the same user (#158): deploy.reconcile
 refuses, after its release reads and before any write, once the first companion is installed,
@@ -111,6 +112,18 @@ def settle_generators(read, timeout=120, clock=time.monotonic, sleep=time.sleep)
         sleep(min(2, max(0, deadline - clock())))
         if clock() >= deadline:
             raise AssertionError(f"The trace generators did not settle within {timeout}s: {unsettled}")
+
+
+def plan_when_settled(block, read, key, ns, settle=settle_generators):
+    """Run the plan block `key` of the runbook for `ns` once no trace generator is unsettled.
+
+    The apply block that follows tests each object's resourceVersion from the plan and stops,
+    without a write, at a stale one. An old generator Pod that goes between the two blocks makes
+    the plan stale: after the fixture's restarts for adoption (#235), and after the digest-mode
+    applies for de-adoption (#166). So the walk makes every plan here.
+    """
+    settle(read)
+    return block(key, ns=ns)
 
 
 CONTEXT = "kind-jaeger-demo-runbook-fixture"
@@ -529,7 +542,8 @@ def exercise(cfg, context):
     # The namespaces that hold a companion release, with its status, in the order deploy.py names them.
     companions_held = {}
     for ns in ORDER:
-        block("ownership-plan", ns=ns)
+        # The fixture restarted the generators; their old Pods go about 30 seconds later.
+        plan_when_settled(block, generator, "ownership-plan", ns)
         plan = json.loads((record_dir / f"ownership-{ns}.json").read_text())
         assert plan and all(item["patch"] for item in plan), plan
         block("ownership-apply", ns=ns)
@@ -699,9 +713,7 @@ def exercise(cfg, context):
     data = admin_json("-n", "opensearch", "get", "persistentvolumeclaim", claim["name"])
     assert (data["metadata"]["uid"], data["spec"]["volumeName"]) == (claim["uid"], claim["volume"]), data
 
-    # 10. De-adoption of every namespace, in the reverse of the adoption order. The applies above
-    # restarted the generators, and a plan made while an old generator Pod terminates goes stale.
-    settle_generators(generator)
+    # 10. De-adoption of every namespace, in the reverse of the adoption order.
     block("capture-identities", STEP="before-de-adoption")
     for ns in reversed(ORDER):
         # Each namespace that still holds its release records keeps the scripts engine refused.
@@ -709,7 +721,8 @@ def exercise(cfg, context):
         assert f"sh.helm.release.v1.{release_phases.COMPANION}.v1" in block("deadopt-records", ns=ns).stdout
         assert "release: not found" in block("deadopt-delete", ns=ns).stdout
         del companions_held[ns]
-        block("deadopt-plan", ns=ns)
+        # The digest-mode applies above restarted the generators.
+        plan_when_settled(block, generator, "deadopt-plan", ns)
         block("deadopt-apply", ns=ns)
         out = block("deadopt-compare", ns=ns).stdout
         assert "Review the difference" not in out and "Compared" in out, out
@@ -717,7 +730,7 @@ def exercise(cfg, context):
     block("compare-identities", FROM="before-de-adoption", STEP="after-de-adoption")
     assert supplemental() == unadopted, "De-adoption must restore every label and annotation and keep every UID"
     for ns in ORDER:
-        block("ownership-plan", ns=ns)
+        plan_when_settled(block, generator, "ownership-plan", ns)
         assert all(item["patch"] for item in json.loads((record_dir / f"ownership-{ns}.json").read_text()))
     assert list(record_dir.glob("ownership-*.*.json")), "The plan block keeps an earlier plan"
     assert all(latest()[key] is None for key in COMPANIONS) and all(latest()[key][1] == "deployed" for key in APPLICATIONS)
