@@ -77,6 +77,12 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
   checks `/grafana/healthz`. The operator, CRDs and deployer role are unchanged
   ([#230](https://github.com/jaegertracing/jaeger-demo/pull/230)).
 
+- The opentelemetry-demo chart pin moves from 0.42.7 to 0.42.8. The chart
+  changes only its version and README: images, subcharts and templates are the
+  same, and the version label is not on any Pod template, so the next deployment
+  relabels the release's objects and restarts no Pod
+  ([#227](https://github.com/jaegertracing/jaeger-demo/pull/227)).
+
 ### Fixed
 
 - The Helmfile runbook rehearsal in the `operations` CI job no longer fails now
