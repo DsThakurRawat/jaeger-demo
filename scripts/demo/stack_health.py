@@ -10,11 +10,21 @@ import json
 import math
 from pathlib import Path
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 
 
 ROOT = Path(__file__).resolve().parents[2]
+# The public Dashboards needs no login: a request without a session is redirected to the anonymous
+# sign-in, which sets a session cookie and redirects back, so every read keeps cookies. That
+# visitor's OpenSearch role is read-only (#42, demo_public_read in opensearch-values.yaml), and
+# Dashboards saves objects with the visitor's identity. After the page read has signed this client
+# in, the check therefore attempts one saved-object write and requires OpenSearch's refusal.
+DASHBOARDS = "https://opensearch.demo.jaegertracing.io"
+WRITE_PROBE = DASHBOARDS + "/api/saved_objects/index-pattern/jaeger-demo-read-only-probe"
+WRITE_PROBE_BODY = b'{"attributes":{"title":"jaeger-demo-read-only-probe"}}'
+OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
 STACKS = {
     "oci": ("https://demo.jaegertracing.io/jaeger", "frontend"),
     "otel": ("https://jaeger.demo.jaegertracing.io", "checkout"),
@@ -24,7 +34,7 @@ PAGES = {
             "https://demo.jaegertracing.io/grafana/": ("Grafana",)},
     "otel": {"https://hotrod.demo.jaegertracing.io/": ("HotROD", "Rides On Demand"),
              "https://shop.demo.jaegertracing.io/": ("Astronomy Shop", "OpenTelemetry"),
-             "https://opensearch.demo.jaegertracing.io/": ("OpenSearch Dashboards",)},
+             DASHBOARDS + "/": ("OpenSearch Dashboards",)},
 }
 
 
@@ -68,9 +78,27 @@ def evidence_ready_at(since):
     return datetime.fromtimestamp(first + STEP_SECONDS, timezone.utc)
 
 
-def fetch(url, *, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "Jaeger-demo-release-verification"})
-    with urllib.request.urlopen(req, timeout=timeout) as conn:
+def anonymous_refusal(error):
+    """Whether a 403 is OpenSearch refusing the anonymous user a write, answered by the Dashboards host itself."""
+    answered = urllib.parse.urlsplit(error.url or "")
+    expected = urllib.parse.urlsplit(DASHBOARDS)
+    if (answered.scheme, answered.netloc) != (expected.scheme, expected.netloc):
+        return False
+    try:
+        message = json.loads(error.read(65536)).get("message", "")
+    except (ValueError, AttributeError, OSError):
+        return False
+    return (isinstance(message, str) and message.startswith("no permissions for [indices:data/write/")
+            and "User [name=opendistro_security_anonymous," in message)
+
+
+def fetch(url, *, timeout=15, post=None):
+    """The body of a 200 answer from the same host. With post, send that JSON body as a Dashboards write."""
+    headers = {"User-Agent": "Jaeger-demo-release-verification"}
+    if post is not None:
+        headers.update({"Content-Type": "application/json", "osd-xsrf": "true"})
+    req = urllib.request.Request(url, data=post, headers=headers)
+    with OPENER.open(req, timeout=timeout) as conn:
         source, target = urllib.parse.urlsplit(url), urllib.parse.urlsplit(conn.url)
         if conn.status != 200 or target.scheme != "https" or target.netloc != source.netloc:
             raise ValueError(f"Unexpected HTTP response or destination for {source.hostname}{source.path}")
@@ -176,9 +204,19 @@ def check(stack, read=fetch, *, tracking=None, since=None):
         if json.loads(read("https://demo.jaegertracing.io/grafana/api/health")).get("database") != "ok":
             raise ValueError("Grafana database is unhealthy")
     else:
-        dashboards = json.loads(read("https://opensearch.demo.jaegertracing.io/api/status"))
+        dashboards = json.loads(read(DASHBOARDS + "/api/status"))
         if dashboards["status"]["overall"]["state"] != "green":
             raise ValueError("OpenSearch Dashboards is unhealthy")
+        # Without a session the answer is 401, and a write that is accepted answers 200: both fail.
+        # So does a 403 from anything but OpenSearch, such as the ingress or another host: only
+        # OpenSearch's own permission error for the anonymous user proves the role refused it.
+        refused = False
+        try:
+            read(WRITE_PROBE, post=WRITE_PROBE_BODY)
+        except urllib.error.HTTPError as error:
+            refused = error.code == 403 and anonymous_refusal(error)
+        if not refused:
+            raise ValueError("The public OpenSearch Dashboards did not refuse an anonymous write")
     catalog = json.loads(read(base + "/api/v3/services"))
     services = catalog.get("services", [])
     if "error" in catalog or not isinstance(services, list) or not all(isinstance(s, str) for s in services):

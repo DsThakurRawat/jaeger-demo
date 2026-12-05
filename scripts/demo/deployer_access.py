@@ -194,6 +194,19 @@ def script_requests(identity):
     return requests
 
 
+# Secrets the Helmfile path reads by name before its first write: helmfile_deploy.required_secrets
+# asks for the key names of each Secret a release references and an administrator creates outside
+# the releases, with `kubectl get secret <name> -n <namespace> -o go-template=<key names>`. Both
+# identities run it on every apply. The rule that reaches the release records already allows it.
+NAMED_SECRET_READS = (("opensearch", "opensearch-security-certs"), ("opensearch", "opensearch-internal-users"),
+                      ("opensearch", "opensearch-operator-curl"), ("opensearch", "opensearch-dashboards-account"),
+                      ("opensearch", "opensearch-workspace-bootstrap-curl"), ("jaeger", "jaeger-opensearch-credentials"))
+
+
+def named_secret_requests():
+    return [Request(namespace, "", "secrets", "get", name) for namespace, name in NAMED_SECRET_READS]
+
+
 def helmfile_requests(identity):
     """What each Helmfile path command that `identity` runs needs beyond the objects: {command: [Request]}."""
     return {row.command: [Request(namespace, "", "secrets", verb, "") for namespace in RELEASE_NAMESPACES
@@ -222,7 +235,7 @@ def retired_requests():
 def required(identity, inventory=INVENTORY):
     records = json.loads(Path(inventory).read_text())["records"]
     helmfile = {request for requests in helmfile_requests(identity).values() for request in requests}
-    return sorted(set(chart_requests(records)) | set(script_requests(identity)) | helmfile)
+    return sorted(set(chart_requests(records)) | set(script_requests(identity)) | helmfile | set(named_secret_requests()))
 
 
 def denied(identity):

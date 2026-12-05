@@ -92,10 +92,17 @@ def deployed_app_version(release, chart_version):
     return metadata["appVersion"]
 
 
+# The demo-operator credentials, which the OpenSearch chart values mount in the engine's container
+# (docs/releases.md#opensearch-credentials). curl reads the file itself, so no password is on a
+# command line or in a log. opensearch_reset.py and opensearch-expand-volume.sh use the same file.
+OPERATOR_CREDENTIALS = "/usr/share/opensearch/config/operator/curlrc"
+
+
 def verify(opensearch_chart, dashboards_chart):
     version = deployed_app_version("opensearch", opensearch_chart)
-    output = subprocess.run(["kubectl", "-n", "opensearch", "exec", "opensearch-cluster-single-0", "--",
-                             "curl", "-fsS", "http://localhost:9200/"], check=True, capture_output=True, text=True)
+    output = subprocess.run(["kubectl", "-n", "opensearch", "exec", "opensearch-cluster-single-0", "-c", "opensearch", "--",
+                             "curl", "-fsS", "-K", OPERATOR_CREDENTIALS, "http://localhost:9200/"],
+                            check=True, capture_output=True, text=True)
     if json.loads(output.stdout)["version"]["number"] != version:
         raise RuntimeError("Live OpenSearch version does not match the deployed chart's application version")
     version = deployed_app_version("opensearch-dashboards", dashboards_chart)

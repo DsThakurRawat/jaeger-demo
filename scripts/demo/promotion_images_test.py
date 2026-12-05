@@ -47,15 +47,17 @@ def selection():
             "sources": src, "images": {n: values for n in p.STACKS}}
 
 
-def render(stack, src):
+def render(stack, src, env=(), env_from=None):
     ns = p.STACKS[stack]
     config = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "config", "namespace": ns},
               "data": {"user-config.yaml": f"example: {stack}\n"}}
     ui = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "ui-config", "namespace": ns},
           "data": {"ui-config.json": '{"web": {}}'}}
     backend = {"name": "jaeger", "args": ["--config", "/etc/jaeger/user-config.yaml"],
-               "image": src["jaeger"]["reference"], "env": [{"name": "INSTANCE", "value": stack}],
+               "image": src["jaeger"]["reference"], "env": [{"name": "INSTANCE", "value": stack}, *env],
                "volumeMounts": [{"name": "c", "mountPath": "/etc/jaeger"}, {"name": "u", "mountPath": "/etc/jaeger/ui-config"}]}
+    if env_from:
+        backend["envFrom"] = env_from
     pod = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "jaeger"},
            "spec": {"template": {"spec": {"containers": [backend], "volumes": [
                {"name": "c", "configMap": {"name": "config"}}, {"name": "u", "configMap": {"name": "ui-config"}}]}}}}
@@ -229,6 +231,12 @@ class SelectionTests(unittest.TestCase):
             self.assertFalse(out.exists())
 
 
+def password_reference(**changes):
+    """The environment entry the Jaeger chart renders for storage.elasticsearch.existingSecret."""
+    reference = dict({"name": "jaeger-opensearch-credentials", "key": "password"}, **changes)
+    return {"name": "ES_PASSWORD", "valueFrom": {"secretKeyRef": reference}}
+
+
 class CompatibilityTests(unittest.TestCase):
     def setUp(self):
         self.dat = selection()
@@ -278,6 +286,46 @@ class CompatibilityTests(unittest.TestCase):
         self.assertEqual(receipt["selectionSHA256"], p.sha(self.selection))
         self.assertEqual(receipt["checks"]["otel"]["renderSHA256"], p.sha(self.renders["otel"]))
         self.assertEqual(checked.call_count, 2)
+
+    @patch.object(p, "registry_image", side_effect=lambda repo, tag, frozen: frozen)
+    def test_the_named_opensearch_password_is_validated_with_a_placeholder(self, _checked):
+        renders = dict(self.renders, otel=render("otel", self.dat["sources"], [password_reference()]))
+        seen = []
+
+        def run(cmd, **kwargs):
+            if cmd[1] != "pull":
+                seen.append([cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--env"])
+
+        with patch.object(p, "config_commit", return_value=self.dat["configCommit"]), patch.object(p, "run", side_effect=run):
+            p.validate(self.selection, p.sha(self.selection), renders, "podman")
+        self.assertEqual([["INSTANCE=oci"], ["INSTANCE=otel", "ES_PASSWORD=" + p.SECRET_PLACEHOLDER]], seen)
+        # The placeholder is a fixed string, so the Secret's value can never reach the command line.
+        self.assertEqual({"otel": {"ES_PASSWORD": {"name": "jaeger-opensearch-credentials", "key": "password"}}}, p.SECRET_ENV)
+
+    def test_any_other_unresolved_environment_stops_before_any_runtime_pull(self):
+        good = password_reference()["valueFrom"]["secretKeyRef"]
+        cases = {
+            "another variable": ("otel", {"name": "OTHER", "valueFrom": {"secretKeyRef": good}}),
+            "another Secret": ("otel", password_reference(name="other-credentials")),
+            "another key": ("otel", password_reference(key="token")),
+            "an optional reference": ("otel", password_reference(optional=True)),
+            "a ConfigMap reference": ("otel", {"name": "ES_PASSWORD", "valueFrom": {"configMapKeyRef": good}}),
+            "a field reference": ("otel", {"name": "ES_PASSWORD", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}}),
+            "a value beside the reference": ("otel", dict(password_reference(), value="literal")),
+            "a literal password": ("otel", {"name": "ES_PASSWORD", "value": "literal"}),
+            "an empty literal": ("otel", {"name": "ES_PASSWORD", "value": ""}),
+            "the stack without OpenSearch": ("oci", password_reference()),
+        }
+        with patch.object(p, "config_commit", return_value=self.dat["configCommit"]), patch.object(p, "run") as runtime:
+            for label, (stack, entry) in cases.items():
+                renders = dict(self.renders, **{stack: render(stack, self.dat["sources"], [entry])})
+                with self.subTest(label), self.assertRaisesRegex(ValueError, "Unresolved Jaeger environment"):
+                    p.validate(self.selection, p.sha(self.selection), renders, "podman")
+            sources = [{"secretRef": {"name": "jaeger-opensearch-credentials"}}]
+            renders = dict(self.renders, otel=render("otel", self.dat["sources"], env_from=sources))
+            with self.assertRaisesRegex(ValueError, "unresolved environment sources"):
+                p.validate(self.selection, p.sha(self.selection), renders, "podman")
+            runtime.assert_not_called()
 
     @patch.object(p, "registry_image", side_effect=lambda repo, tag, frozen: frozen)
     def test_second_stack_incompatibility_leaves_no_receipt(self, _checked):

@@ -2,10 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import argparse
+import io
 from datetime import datetime, timedelta, timezone
 import json
 import math
 import unittest
+from unittest.mock import patch
+import urllib.error
 from urllib.parse import parse_qs, urlsplit
 
 import stack_health
@@ -33,7 +36,18 @@ def trace(service, at, kind=None, *more):
 
 DISPATCHED = b'{"Driver":"T727756C","ETA":120000000000}'
 # The requests of one run of each stack. smoke_workflow_test.py budgets the smoke check by them.
-REQUESTS_PER_RUN = {"oci": 9, "otel": 10}
+REQUESTS_PER_RUN = {"oci": 9, "otel": 11}
+
+
+REFUSAL = ("no permissions for [indices:data/write/index] and User [name=opendistro_security_anonymous, "
+           "backend_roles=[opendistro_security_anonymous_backendrole], requestedTenant=null]")
+
+
+def refused_write(message=REFUSAL, url=None, code=403, body=None):
+    """What OpenSearch answers through Dashboards when the anonymous visitor writes."""
+    if body is None:
+        body = json.dumps({"statusCode": code, "error": "Forbidden", "message": message}).encode()
+    return urllib.error.HTTPError(url or stack_health.WRITE_PROBE, code, "Forbidden", None, io.BytesIO(body))
 
 
 def public_stack(stack, spans, metrics, functional=DISPATCHED):
@@ -43,8 +57,11 @@ def public_stack(stack, spans, metrics, functional=DISPATCHED):
     tracking = json.loads((stack_health.ROOT / "examples/oci/ui-config.json").read_text())
     ui = ("Jaeger UI; const JAEGER_CONFIG = " + json.dumps(tracking) + ";").encode()
 
-    def read(url):
+    def read(url, post=None):
         parts = urlsplit(url)
+        if url == stack_health.WRITE_PROBE and post == stack_health.WRITE_PROBE_BODY:
+            raise refused_write()
+        assert post is None, url
         if url == base + ("/" if stack == "oci" else "/search"):
             return ui
         if url in stack_health.PAGES[stack]:
@@ -150,9 +167,16 @@ class StackHealthTests(unittest.TestCase):
             tracking = (stack_health.ROOT / "examples/oci/ui-config.json").read_text()
             ui = ("Jaeger UI; const JAEGER_CONFIG = " + json.dumps(json.loads(tracking)) + ";").encode()
             seen = []
-            def read(url):
+            def read(url, post=None):
                 seen.append(url)
                 path = urlsplit(url).path
+                if url == stack_health.WRITE_PROBE:
+                    self.assertEqual("otel", stack)
+                    self.assertEqual(stack_health.WRITE_PROBE_BODY, post)
+                    # The page read that signs the client in comes first.
+                    self.assertIn(stack_health.DASHBOARDS + "/", seen[:-1])
+                    raise refused_write()
+                self.assertIsNone(post)
                 if url == base + ("/" if stack == "oci" else "/search"):
                     return ui
                 if url in stack_health.PAGES[stack]:
@@ -335,6 +359,77 @@ class StackHealthTests(unittest.TestCase):
         self.assertGreaterEqual(bucket, since + timedelta(seconds=stack_health.FRESH_RATE_SECONDS))
         self.assertEqual(bucket, minute - timedelta(minutes=1))
 
+    def test_the_public_dashboards_must_refuse_an_anonymous_write(self):
+        now = datetime.now(timezone.utc)
+        healthy = public_stack("otel", [(now - timedelta(seconds=20), SERVER)],
+                               lambda name, query: json.dumps(metric(now - timedelta(minutes=2), 1)).encode())
+        self.assertTrue(stack_health.check("otel", healthy)["uiTrackingMatched"])
+
+        def answering(outcome):
+            def read(url, post=None):
+                if url != stack_health.WRITE_PROBE:
+                    return healthy(url, post)
+                self.assertEqual(stack_health.WRITE_PROBE_BODY, post)
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return outcome
+            return read
+
+        def status(code):
+            return refused_write(code=code)
+
+        other_user = REFUSAL.replace("opendistro_security_anonymous,", "jaeger,")
+        # Accepted, not signed in, missing route, conflict with an earlier accepted probe, server error,
+        # and a 403 that is not OpenSearch refusing the anonymous user: an ingress page, another host,
+        # a read permission, another user.
+        for label, outcome in (("accepted", b'{"id":"jaeger-demo-read-only-probe"}'), ("no session", status(401)),
+                               ("not found", status(404)), ("conflict", status(409)), ("error", status(500)),
+                               ("ingress 403", refused_write(body=b"<html><h1>403 Forbidden</h1><hr>nginx</html>")),
+                               ("another host", refused_write(url="https://login.example.org/denied")),
+                               ("plain http", refused_write(url=stack_health.WRITE_PROBE.replace("https:", "http:"))),
+                               ("not a write", refused_write(REFUSAL.replace("data/write/index", "data/read/search"))),
+                               ("another user", refused_write(other_user)),
+                               ("no message", refused_write(body=b'{"statusCode":403}')),
+                               ("a list", refused_write(body=b"[]"))):
+            with self.subTest(label), self.assertRaisesRegex(ValueError, "did not refuse an anonymous write"):
+                stack_health.check("otel", answering(outcome))
+        # The OCI stack has no Dashboards, so it sends no write.
+        self.assertTrue(stack_health.WRITE_PROBE.startswith(stack_health.DASHBOARDS + "/api/saved_objects/"))
+        self.assertIn(stack_health.DASHBOARDS + "/", stack_health.PAGES["otel"])
+
+    def test_reads_keep_the_session_cookie_and_a_write_carries_the_dashboards_headers(self):
+        sent = []
+
+        class Answer:
+            status, url = 200, stack_health.WRITE_PROBE
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, size):
+                return b"{}"
+
+        def open_request(request, timeout):
+            sent.append((request.get_method(), request.full_url, request.data, dict(request.header_items()), timeout))
+            return Answer()
+
+        with patch.object(stack_health.OPENER, "open", side_effect=open_request):
+            stack_health.fetch(stack_health.WRITE_PROBE, post=stack_health.WRITE_PROBE_BODY)
+            Answer.url = stack_health.DASHBOARDS + "/"
+            stack_health.fetch(stack_health.DASHBOARDS + "/")
+        (method, url, data, headers, timeout), plain = sent
+        self.assertEqual(("POST", stack_health.WRITE_PROBE, stack_health.WRITE_PROBE_BODY, 15), (method, url, data, timeout))
+        self.assertEqual("true", headers["Osd-xsrf"])
+        self.assertEqual("application/json", headers["Content-type"])
+        self.assertEqual(("GET", None), (plain[0], plain[2]))
+        self.assertNotIn("Osd-xsrf", plain[3])
+        # One opener for every request: the anonymous sign-in's cookie reaches the write.
+        handlers = [type(handler).__name__ for handler in stack_health.OPENER.handlers]
+        self.assertIn("HTTPCookieProcessor", handlers)
+
     def test_since_must_be_a_past_time_with_an_offset(self):
         now = datetime.now(timezone.utc)
         read, asked = checkout_stack([], now)
@@ -412,10 +507,10 @@ class StackHealthTests(unittest.TestCase):
         def newest_first(orders):
             inner = public_stack("otel", orders, metrics)
 
-            def read(url):
+            def read(url, post=None):
                 parts = urlsplit(url)
                 if not parts.path.endswith("/api/v3/traces"):
-                    return inner(url)
+                    return inner(url, post)
                 depth = int(parse_qs(parts.query)["query.search_depth"][0])
                 depths.append(depth)
                 # One trace per order, the newest first, cut at the requested depth.

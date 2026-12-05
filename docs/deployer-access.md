@@ -37,7 +37,7 @@ watch by name.
 | `default`, `jaeger`, `opensearch`, `otel-demo` | Create, read, patch and delete the kinds the charts render there. Read, create, update and delete Secrets. Read Pods and ReplicaSets. | `helm upgrade --wait`, `kubectl apply`, rollout checks, the [Helmfile path](#helmfile-path), the release reads of `deploy.py` before the scripts engine writes |
 | `default` | Roles and RoleBindings, monitoring custom resources, hook Jobs | `default/prometheus` and its hooks |
 | `jaeger` | `pods/portforward` | `verify_trace.py` writes and reads one trace |
-| `opensearch` | `pods/exec` on `opensearch-cluster-single-0`, read the data PersistentVolumeClaim | `verify_trace.py` version check, `deploy.py` binding check, `opensearch_reset.py` |
+| `opensearch` | `pods/exec` on `opensearch-cluster-single-0`, read the data PersistentVolumeClaim | `verify_trace.py` version check, `deploy.py` binding check, `opensearch_reset.py`. Their requests reach the engine as the `demo-operator` user, from a credentials file mounted in that container |
 | `jaeger`, `opensearch`, `otel-demo` | Read Pod logs, endpoints, events and Certificates | Certificate readiness and failure diagnostics in `examples/otel-demo/deploy-all.sh` |
 | `kube-system` | Get, patch and delete five named Services, list Services | Monitoring scrape Services, `kubectl cluster-info` |
 | Cluster | Get, patch and delete seven named ClusterRoles (with `bind` and `escalate`) and seven named ClusterRoleBindings. Create a ClusterRole or ClusterRoleBinding of any name. Get, patch and delete the two named admission webhook configurations. Three namespace lookups. | Monitoring and OTel demo chart RBAC, monitoring hooks |
@@ -85,6 +85,14 @@ It is access the role already grants: no rule changes.
 | `helm diff upgrade --allow-unreleased=false --suppress-secrets` | `helmfile apply`, helm-diff 3.15.15 | both | list, get | Reads the stored manifest and hooks; its render runs the charts' `lookup` of a Secret |
 | `helmfile apply` or `sync` with `--install=false --reset-values` (Helm's default `--server-side=auto`; a companion release adds `--server-side=true --force-conflicts`) | the `reconcile` callback of `release_phases.run` | both | list, get, create, update, delete | Writes the new revision, marks the previous one superseded, reads a revision by name to roll back on failure, and deletes revisions beyond `historyMax` (10) |
 | `helm install demo-resources` with `--server-side=true --wait=legacy --create-namespace=false` | `release_phases.install_args` | manual | list, create, update | Checks that the name is unused, writes revision 1 and records its status |
+
+Before its first write, an apply also reads six Secrets by name, five in
+`opensearch` and one in `jaeger`: `kubectl get secret <name> -n <namespace>` with
+a template that prints the names of the keys that hold a value, and nothing else
+(`helmfile_deploy.required_secrets`, [OpenSearch credentials](releases.md#opensearch-credentials)).
+The module lists them as named `get` requests for both identities
+(`NAMED_SECRET_READS`), and the rule above already allows them. The engine does
+not read `opensearch-security-admin`, which no Pod references.
 
 What the rows rest on, from Helm 4.3.2 and helm-diff 3.15.15:
 
@@ -158,7 +166,11 @@ against someone who controls the identity:
   Secrets cluster-wide. `default` admits the privileged node exporter, so a
   changed DaemonSet there runs as root on every node.
 - **Secrets.** It reads and replaces every Secret in the four release namespaces,
-  including TLS keys and Helm release records. A rule cannot select release records
+  including TLS keys, Helm release records and the OpenSearch accounts'
+  passwords, `security-admin` among them
+  ([OpenSearch credentials](releases.md#opensearch-credentials)). The OpenSearch
+  roles therefore do not limit a deployment identity; they limit visitors of the
+  public Dashboards and each in-cluster client. A rule cannot select release records
   by name prefix. A replaced release record changes what a later rollback installs.
 - **Namespaced RBAC.** In `default` it creates and changes Roles and RoleBindings
   with any subject. In `opensearch` it creates and changes RoleBindings.
@@ -496,6 +508,7 @@ one.
 | The scheduled identity's OCI API signing key | Environment `demo-scheduled`: the same six names | The scheduled deploy run |
 | The Slack webhook of the workflows | Repository secret `SLACK_WEBHOOK_URL` | `ci-deploy-demo.yml`, `demo-run-observer.yml`, `demo-smoke.yml` |
 | The Slack webhook of Alertmanager | Secret `default/alertmanager-slack-webhook`, key `url`, created by an administrator ([OpenSearch disk alerts](../examples/otel-demo/README.md#opensearch-disk-alerts)) | The OpenSearch disk alerts |
+| The OpenSearch passwords of the internal users `jaeger`, `kibanaserver`, `workspace-bootstrap`, `demo-operator` and `security-admin`, their hashes and the transport certificates | Seven Secrets in `jaeger` and `opensearch`, created by an administrator with `scripts/demo/opensearch_security.py bootstrap` and replaced with `rotate` ([OpenSearch credentials](releases.md#opensearch-credentials), [replacing the credentials](releases.md#replacing-the-credentials)) | Jaeger and its index cleaner, the Dashboards server and its sidecar, the operator scripts, an administrator |
 
 The role bindings name each identity's OCI user, not its key. Replacing a key
 therefore changes nothing in the cluster, and `check` is not affected.

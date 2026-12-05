@@ -17,6 +17,7 @@ It is driven by `deploy-all.sh`, which supports both clean installs and upgrades
 - Kubernetes cluster reachable via `kubectl`
 - Install `bash`, `git`, `curl`, `kubectl`, `helm`, `python3` and `jq`. The deployment script uses Python to verify each chart archive against `scripts/demo/chart-archives.lock.json` before the first cluster change, and volume expansion and the structured diagnostics use jq.
 - Network access to Helm repositories
+- For `clean` installs and for creating the [OpenSearch credentials](#opensearch-credentials): Python with PyYAML, and `openssl`. `./deploy-all.sh clean` checks them before it deletes anything.
 
 ## Quick start
 - Upgrade (default). Without a scope it deploys the `jaeger` scope only (Jaeger
@@ -58,13 +59,23 @@ Environment variables:
 ROLLOUT_TIMEOUT=900 ./deploy-all.sh upgrade
 ```
 
+An upgrade that includes OpenSearch or Jaeger needs the credential Secrets first;
+see [OpenSearch credentials](#opensearch-credentials).
+
 ## What gets deployed
 - Namespace `opensearch`:
   - OpenSearch (single node) StatefulSet
-  - OpenSearch Dashboards Deployment. OpenSearch runs without authentication and
-    the hosted Dashboards route is public, so the Dev Tools console and Index
-    Management are disabled. Other bundled plugins can still write to the
-    cluster; do not treat the hosted Dashboards as read-only.
+  - OpenSearch Dashboards Deployment. The OpenSearch security plugin is
+    enabled. The hosted Dashboards route is public and needs no login: a
+    visitor is signed in as the anonymous user, whose OpenSearch role can read
+    the Jaeger trace indices and the Dashboards saved objects and can write
+    nothing. Dashboards saves objects, workspaces and settings with the
+    visitor's identity, so OpenSearch refuses those writes. The Dev Tools
+    console and Index Management stay disabled. One route is not covered:
+    `POST /api/ui_metric/report` stores usage counters with the Dashboards
+    server's own identity, so a visitor can add counter documents to the
+    Dashboards index
+    ([#220](https://github.com/jaegertracing/jaeger-demo/issues/220)).
     The Dashboards container is Ready only when its status API
     (`/api/status` on port 5601) answers 200. While Dashboards starts, a
     placeholder server on that port answers every path with 503, so the
@@ -74,10 +85,11 @@ ROLLOUT_TIMEOUT=900 ./deploy-all.sh upgrade
     `workspace-bootstrap` sidecar in the Dashboards pod checks every minute
     (every 15 seconds while waiting) that the Observability workspace and its
     `jaeger-main-jaeger-span-*` index pattern exist and recreates them, because
-    any visitor can delete them and a fresh install has no span index until
-    Jaeger runs. It does not affect the Dashboards container's readiness. The
-    `defaultWorkspace` setting is fixed to Observability, so `/` lands there
-    even after a visitor creates another workspace. Read
+    a fresh install has no span index until Jaeger runs and a trace reset
+    removes the span indices. It writes as the internal user
+    `workspace-bootstrap`; visitors cannot change either object. It does not
+    affect the Dashboards container's readiness. The
+    `defaultWorkspace` setting is fixed to Observability, so `/` lands there. Read
     its state with
     `kubectl -n opensearch logs deploy/opensearch-dashboards -c workspace-bootstrap`.
     The multiple data source feature stays disabled: it would let visitors
@@ -116,13 +128,26 @@ kubectl get svc -n otel-demo
 curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'osd-xsrf: true' \
   'https://opensearch.demo.jaegertracing.io/api/console/proxy?path=/&method=GET'
 ```
-- The Observability workspace exists, and the hosted Dashboards root redirects
-  into it. The first read-only check below must print `true` and the second
-  must end in `/w/observability/app/workspace_navigation`. Then open **Logs** in the
-  workspace: `jaeger-main-jaeger-span-*` must be selected and show recent spans.
+- The Observability workspace exists, and the hosted Dashboards root signs a
+  visitor in and redirects into it. A request needs the session cookie that the
+  sign-in sets, so the checks share a cookie jar. The first must end in
+  `/w/observability/app/workspace_navigation` and the second must print `true`.
+  Then open **Logs** in the workspace: `jaeger-main-jaeger-span-*` must be
+  selected and show recent spans.
 ```bash path=null start=null
-curl -s 'https://opensearch.demo.jaegertracing.io/api/workspaces/observability' | jq -e .success
-curl -s -o /dev/null -w '%{redirect_url}\n' 'https://opensearch.demo.jaegertracing.io/'
+jar=$(mktemp)
+curl -s -L -o /dev/null -c "$jar" -b "$jar" -w '%{url_effective}\n' 'https://opensearch.demo.jaegertracing.io/'
+curl -s -b "$jar" 'https://opensearch.demo.jaegertracing.io/api/workspaces/observability' | jq -e .success
+```
+- A visitor cannot write. With the same cookie jar, this attempt to save an
+  object must print `403`. `stack_health.py --stack otel` makes the same attempt
+  after every Helmfile deployment and in the 30-minute smoke check. A deployment
+  with the scripts does not make it; run the command below after one.
+```bash path=null start=null
+curl -s -o /dev/null -w '%{http_code}\n' -b "$jar" -X POST -H 'osd-xsrf: true' -H 'Content-Type: application/json' \
+  -d '{"attributes":{"title":"read-only-check"}}' \
+  'https://opensearch.demo.jaegertracing.io/api/saved_objects/index-pattern/read-only-check'
+rm -f "$jar"
 ```
 - The load generator web UI and the feature-flag UI are disabled. After an
   OTel demo rollout, both control routes must return `503` while the shop
@@ -251,7 +276,7 @@ ingestion while every pod still reports `Running`. To size retention, keep
 of the volume: the cleaner runs once a day, on the chart's `55 23 * * *`
 schedule, and the current day's index is still growing. Read the daily index
 sizes with
-`curl -s 'localhost:9200/_cat/indices/jaeger-main-*?h=index,store.size&s=index'`
+`curl -s -K /usr/share/opensearch/config/operator/curlrc 'localhost:9200/_cat/indices/jaeger-main-*?h=index,store.size&s=index'`
 in the `opensearch` container, and recheck them after a chart or load generator
 change ([#187](https://github.com/jaegertracing/jaeger-demo/issues/187)).
 
@@ -259,6 +284,55 @@ The Jaeger deployment uses `jaeger-config.yaml` to configure the Jaeger v2
 `jaeger_storage` extension against the in-cluster OpenSearch service. The Helm
 chart storage type is set to `elasticsearch` for compatibility with the chart's
 persistent-storage wiring, while the Jaeger runtime config points at OpenSearch.
+
+### OpenSearch credentials
+
+The OpenSearch security plugin is enabled, and every client signs in as a named
+internal user. Their passwords, the password hashes and the transport
+certificates are in Secrets that no chart and no file in this repository holds.
+`scripts/demo/opensearch_security.py bootstrap` creates them with random values
+that it never prints. The OpenSearch, Dashboards, Jaeger and cleaner Pods
+reference those Secrets and cannot start without them.
+
+| Reader | OpenSearch user | What it may do |
+| --- | --- | --- |
+| A visitor of the public Dashboards | anonymous | Read the Jaeger trace indices and the Dashboards saved objects |
+| Jaeger and its index cleaner | `jaeger` | Read, write and delete the `jaeger-main` and `jaeger-archive` indices; read and install index templates |
+| The Dashboards server | `kibanaserver` | Maintain the Dashboards index |
+| The `workspace-bootstrap` sidecar | `workspace-bootstrap` | Write the Dashboards saved objects |
+| `verify_trace.py`, `opensearch_reset.py`, `opensearch-expand-volume.sh` | `demo-operator` | Read health, versions and listings; delete only the daily `jaeger-main` trace indices of the four families |
+| An administrator applying a policy change | `security-admin` | Everything. No Pod holds its credentials |
+
+On the hosted demo a cluster administrator creates the Secrets once
+([OpenSearch credentials](../../docs/releases.md#opensearch-credentials)). On your
+own cluster:
+
+- **Upgrade.** `./deploy-all.sh upgrade` reads the Secrets of the releases in
+  its scope before its first change and stops while one is missing. Create them
+  first. The bootstrap starts a short-lived Pod in the `opensearch` namespace to
+  hash the passwords, so both namespaces must exist:
+
+  ```bash path=null start=null
+  for namespace in opensearch jaeger; do
+    kubectl create namespace "$namespace" --dry-run=client -o yaml | kubectl apply -f -
+  done
+  python3 ../../scripts/demo/opensearch_security.py bootstrap --context "$(kubectl config current-context)"
+  ```
+
+- **Clean install.** `./deploy-all.sh clean` deletes both namespaces and the
+  Secrets with them, then creates the namespaces and the Secrets again before it
+  installs anything. It needs no separate step.
+
+The REST port (9200) is plain HTTP inside the cluster and has no public route
+([#219](https://github.com/jaegertracing/jaeger-demo/issues/219) tracks TLS).
+Port 9200 through `start-port-forward.sh` now needs credentials.
+
+**Known gap.** `POST /api/ui_metric/report` on Dashboards stores usage counters
+with the server's own identity, and no Dashboards setting removes the route. A
+visitor can therefore add small counter documents, under names the visitor
+chooses, to the Dashboards index. A visitor cannot change or delete anything
+with it, and the trace indices are unaffected
+([#220](https://github.com/jaegertracing/jaeger-demo/issues/220)).
 
 ### OpenSearch disk alerts
 

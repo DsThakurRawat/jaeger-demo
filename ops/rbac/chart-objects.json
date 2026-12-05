@@ -95,6 +95,19 @@
     },
     {
       "component": "opensearch",
+      "release": "opensearch",
+      "scope": "opensearch",
+      "apiGroup": "",
+      "resource": "configmaps",
+      "name": "opensearch-security-policy",
+      "verbs": [
+        "get",
+        "patch"
+      ],
+      "source": "pinned Helm upgrade render"
+    },
+    {
+      "component": "opensearch",
       "release": "opensearch-dashboards",
       "scope": "opensearch",
       "apiGroup": "",

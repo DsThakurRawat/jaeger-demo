@@ -65,6 +65,27 @@ testHotrodImageIsLeftToTheDeployPaths() {
   assertContains "$(cat "$DIR/../../helmfile/jaeger-images.yaml.gotmpl")" '$images.hotrod.tag'
 }
 
+# Jaeger and its cleaner present the credentials of the Secret that
+# scripts/demo/opensearch_security.py creates. Neither file holds a password:
+# the chart reads it into ES_PASSWORD and the configuration expands that.
+# shellcheck disable=SC2016 # the expected string is literal source text
+testStorageCredentialsComeFromTheBootstrappedSecret() {
+  assertEquals "false" "$(value_in_block storage "    anonymous" "$VALUES")"
+  assertEquals "jaeger" "$(value_in_block storage "    user" "$VALUES")"
+  assertEquals "true" "$(value_in_block storage "    usePassword" "$VALUES")"
+  assertEquals "jaeger-opensearch-credentials" "$(value_in_block storage "    existingSecret" "$VALUES")"
+  assertEquals "password" "$(value_in_block storage "    existingSecretKey" "$VALUES")"
+  assertEquals "1" "$(grep -c '^              username: jaeger$' "$CONFIG")"
+  assertEquals "1" "$(grep -c '^              password: ${env:ES_PASSWORD}$' "$CONFIG")"
+  # The archive backend reuses the primary backend's credentials.
+  assertEquals "1" "$(grep -c '^          auth: &opensearch_auth$' "$CONFIG")"
+  assertEquals "1" "$(grep -c '^          auth: \*opensearch_auth$' "$CONFIG")"
+  assertNull "a literal password" "$(grep -hE '^[^#]*[Pp]assword: ' "$CONFIG" "$VALUES" | grep -vE 'password: \$\{env:ES_PASSWORD\}$|usePassword: true$')"
+  # Neither deploy path overrides the values file with the unauthenticated settings.
+  assertNotContains "$(cat "$DIR/deploy-all.sh" "$DIR/../../helmfile.yaml")" 'elasticsearch.anonymous'
+  assertNotContains "$(cat "$DIR/deploy-all.sh" "$DIR/../../helmfile.yaml")" 'usePassword'
+}
+
 testQueryReadsUIConfigFromChartMount() {
   assertEquals "/etc/jaeger/ui-config/ui-config.json" "$(value_in_block extensions "      config_file" "$CONFIG")"
 }

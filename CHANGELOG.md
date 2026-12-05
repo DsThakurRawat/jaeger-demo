@@ -20,6 +20,78 @@ Jaeger and HotROD product changes are recorded in the
 [core changelog](https://github.com/jaegertracing/jaeger/blob/main/CHANGELOG.md).
 Earlier hosted-demo history is in core up to the extraction cutoff below.
 
+## 2026-12-05
+
+### Changed
+
+- `docs/MIGRATION.md` records the maintainer's acceptance of phase 7, the
+  Helmfile cutover, and ticks its three exit criteria. The post-adoption
+  refactors of phase 8 may now start. Where the private release record is kept
+  and for how long stays open
+  ([#241](https://github.com/jaegertracing/jaeger-demo/pull/241),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
+
+## 2026-12-04
+
+### Security
+
+- The public OpenSearch Dashboards is read-only for visitors. The OpenSearch
+  security plugin is enabled: a visitor needs no login and is the anonymous
+  user, whose role reads the Jaeger trace indices and the Dashboards saved
+  objects and writes nothing, so OpenSearch refuses every saved-object,
+  workspace and settings write. The Dashboards server, its workspace sidecar and
+  the operator scripts each sign in as their own internal user. A cluster
+  administrator creates the Secrets first with
+  `scripts/demo/opensearch_security.py bootstrap`, and a deployment refuses
+  before its first change while one is absent. `stack_health.py` attempts an
+  anonymous write on every OTel check and requires the refusal. `rotate`
+  replaces an account's password. One Dashboards route still stores usage
+  counters for a visitor
+  ([#220](https://github.com/jaegertracing/jaeger-demo/issues/220))
+  ([#217](https://github.com/jaegertracing/jaeger-demo/pull/217),
+  refs [#42](https://github.com/jaegertracing/jaeger-demo/issues/42)).
+
+## 2026-12-03
+
+### Changed
+
+- `docs/MIGRATION.md` collects the phase 7 evidence for each item of the final
+  acceptance checklist in one acceptance packet, with the exceptions left for the
+  maintainer to decide
+  ([#238](https://github.com/jaegertracing/jaeger-demo/pull/238),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
+- `docs/MIGRATION.md` records the 24-hour observation window of phase 7, from the
+  end of the December 1 scheduled run to December 2, and the scheduled runs of
+  December 2 and 3
+  ([#237](https://github.com/jaegertracing/jaeger-demo/pull/237),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
+
+### Security
+
+- Jaeger and its index cleaner in the OTel demo now present credentials to
+  OpenSearch as the user `jaeger`, from the Secret
+  `jaeger/jaeger-opensearch-credentials`. A cluster administrator creates it once
+  with `scripts/demo/opensearch_security.py bootstrap`, and a Helmfile apply or
+  a script upgrade refuses before its first change while it is absent. A clean
+  script install creates it again. OpenSearch still runs without
+  authentication and ignores the credentials; this prepares the read-only public
+  Dashboards. The password crosses the cluster network over plain HTTP, which
+  `docs/MIGRATION.md` records as an exception to its execution contract until
+  [#219](https://github.com/jaegertracing/jaeger-demo/issues/219). The Jaeger
+  configuration gate accepts that one Secret reference
+  ([#216](https://github.com/jaegertracing/jaeger-demo/pull/216),
+  refs [#42](https://github.com/jaegertracing/jaeger-demo/issues/42)).
+
+## 2026-12-01
+
+### Changed
+
+- `docs/MIGRATION.md` records the December 1 scheduled run, the first to succeed
+  since the kube-prometheus-stack 93.9.0 bump and the companion conflict fix, and
+  the start of the observation window
+  ([#229](https://github.com/jaegertracing/jaeger-demo/pull/229),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
+
 ## 2026-11-30
 
 ### Added

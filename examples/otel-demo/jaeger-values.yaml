@@ -26,6 +26,21 @@ allInOne:
                 app.kubernetes.io/name: opensearch
 
 
+# Jaeger and its index cleaner authenticate to OpenSearch as the internal user
+# "jaeger". The chart puts the password in ES_PASSWORD from this Secret, which
+# an administrator creates once outside Git and outside the Helm release
+# (docs/releases.md#opensearch-credentials). jaeger-config.yaml reads it with
+# ${env:ES_PASSWORD}; the cleaner reads ES_USERNAME and ES_PASSWORD itself.
+# OpenSearch checks them against its internal user jaeger, whose role is
+# jaeger_storage in opensearch-values.yaml.
+storage:
+  elasticsearch:
+    anonymous: false
+    user: jaeger
+    usePassword: true
+    existingSecret: jaeger-opensearch-credentials
+    existingSecretKey: password
+
 # Enable HotROD demo application. Its image is set by each deploy path, not here:
 # HOTROD_IMAGE_TAG in deploy-all.sh, or helmfile/jaeger-images.yaml.gotmpl.
 hotrod:

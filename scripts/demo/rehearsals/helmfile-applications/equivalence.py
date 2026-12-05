@@ -59,8 +59,7 @@ def legacy_jaeger(stack, root=ROOT):
         overrides = ["provisionDataStore.cassandra=false", "storage.type=memory"]
     else:
         directory, config = otel, "jaeger-config.yaml"
-        overrides = ["storage.type=elasticsearch", "storage.elasticsearch.anonymous=true",
-                     "storage.elasticsearch.usePassword=false", "storage.elasticsearch.port=9200",
+        overrides = ["storage.type=elasticsearch", "storage.elasticsearch.port=9200",
                      "storage.elasticsearch.host=opensearch-cluster-single.opensearch.svc.cluster.local"]
     overrides.append("allInOne.enabled=true")
     for field, name in (("allInOne", "jaeger"), ("hotrod", "hotrod")):

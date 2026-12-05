@@ -134,8 +134,8 @@ an authoritative last-known-good image-digest store.
 Keep a sanitized release summary with the configuration history. Keep detailed
 operational records privately through migration acceptance and while any recorded
 revision remains a supported rollback target. Where that private record is kept,
-who can read it and for how long are the maintainer's decision at
-[final acceptance](#final-acceptance-checklist) and are not recorded here yet; expiring
+who can read it and for how long are the maintainer's decision. It was left open
+at [final acceptance](#final-acceptance-checklist) and is not recorded here yet; expiring
 GitHub logs and artifacts alone are insufficient. Never publish Secret contents,
 credentials, raw Helm values or unreviewed configuration payloads.
 
@@ -218,7 +218,7 @@ install creates the ConfigMap.
 
 | Component | Helm releases | Daily action and checks |
 | --- | --- | --- |
-| OpenSearch | `opensearch/opensearch`, `opensearch/opensearch-dashboards` | On input changes, upgrade OpenSearch on its existing PVC, wait for the StatefulSet, then upgrade Dashboards and wait for its Deployment. The Dashboards Pod is Ready only when its status API answers 200. Check the database and Dashboards versions against each chart's application version and write/read a fresh trace before recording success. The public Dashboards status is read up to 30 times, two seconds apart, while the route answers 502, 503 or 504 or the connection fails. After a Dashboards rollout, also run the [console and menu check](../examples/otel-demo/README.md#verifying-the-deployment). |
+| OpenSearch | `opensearch/opensearch`, `opensearch/opensearch-dashboards` | On input changes, upgrade OpenSearch on its existing PVC, wait for the StatefulSet, then upgrade Dashboards and wait for its Deployment. The Dashboards Pod is Ready only when its status API answers 200. Check the database and Dashboards versions against each chart's application version and write/read a fresh trace before recording success. The public Dashboards status is read up to 30 times, two seconds apart, while the route answers 502, 503 or 504 or the connection fails. The engine version is read as the `demo-operator` user, and the public check requires OpenSearch to refuse a write from an anonymous Dashboards session ([OpenSearch credentials](#opensearch-credentials)). After a Dashboards rollout, also run the [console and menu check](../examples/otel-demo/README.md#verifying-the-deployment). |
 | OTel Jaeger and HotROD | `jaeger/jaeger` | Refresh published snapshots, verify collector and HotROD endpoints, generator rollout, public query and UI. Check Helm ownership and update HotROD in place. An immutable selector change needs a separate reviewed migration. |
 | OTel sample application | `otel-demo/otel-demo` | On input changes, upgrade the reviewed chart and values, then verify the collector agent, frontend and load generator. After a rollout, also run the [control-interface check](../examples/otel-demo/README.md#verifying-the-deployment). |
 | OCI Jaeger and HotROD | `default/jaeger` | Refresh published snapshots, verify Jaeger, HotROD and generator rollouts, public HotROD dispatch and the Jaeger services API. Check the UI during post-run verification. |
@@ -527,7 +527,7 @@ selects a namespace, a Pod, a workload or an index.
 
 | Resource | What the reset does |
 | --- | --- |
-| Pod `opensearch/opensearch-cluster-single-0`, container `opensearch` | Sends requests to the engine on `localhost:9200` |
+| Pod `opensearch/opensearch-cluster-single-0`, container `opensearch` | Sends requests to the engine on `localhost:9200` as the `demo-operator` user, whose credentials `curl` reads from a file mounted in that container ([OpenSearch credentials](#opensearch-credentials)). That user's role allows deletion only for index names of the form in the next row, so a rollover index or another name is refused by OpenSearch as well as skipped by the script |
 | Indices named `jaeger-main-jaeger-span-<date>`, `-service-`, `-dependencies-` and `-sampling-<date>`, with the date as `YYYY-MM-DD` | Deletes each one by its exact name, one request per index |
 | Deployment `jaeger/jaeger` | Restarts it and waits for the rollout |
 
@@ -668,6 +668,190 @@ here for a cluster that still carries the wider role or the tooling's leftovers.
      part of this cleanup.
    - Delete by exact name, one object at a time, after reading the list again.
      Record what was found, what was deleted and when in the release record.
+
+## OpenSearch credentials
+
+The OpenSearch security plugin is enabled
+([#42](https://github.com/jaegertracing/jaeger-demo/issues/42)). The public
+Dashboards route needs no login: a visitor is signed in as the anonymous user,
+whose OpenSearch role (`demo_public_read`) can read the Jaeger trace indices and
+the Dashboards saved objects and can write nothing. Dashboards saves objects,
+workspaces and settings with the visitor's identity, so OpenSearch refuses those
+writes. That role is the control; no Dashboards setting is relied on. Every
+writer is a named internal user with its own role.
+
+| OpenSearch user | Used by | Secret (namespace/name, keys) |
+| --- | --- | --- |
+| `jaeger` | Jaeger and its index cleaner | `jaeger/jaeger-opensearch-credentials`: `password` |
+| `kibanaserver` | The Dashboards server | `opensearch/opensearch-dashboards-account`: `username`, `password`, `cookie` |
+| `workspace-bootstrap` | The sidecar of the Dashboards Pod | `opensearch/opensearch-workspace-bootstrap-curl`: `curlrc` |
+| `demo-operator` | `verify_trace.py`, `opensearch_reset.py`, `opensearch-expand-volume.sh`, in the OpenSearch container | `opensearch/opensearch-operator-curl`: `curlrc` |
+| `security-admin` | An administrator [changing the security policy](#changing-the-security-policy). Mounted in no Pod | `opensearch/opensearch-security-admin`: `curlrc` |
+
+Two more Secrets hold no account: `opensearch/opensearch-internal-users`
+(`internal_users.yml`, the users with their password hashes) and
+`opensearch/opensearch-security-certs` (`root-ca.pem`, `node.pem`,
+`node-key.pem`). The transport layer requires TLS once the plugin is enabled,
+also on one node. The REST port (9200) stays plain HTTP inside the cluster and
+has no public route, so the passwords cross the cluster network unencrypted.
+That is a recorded exception to the execution contract
+([docs/MIGRATION.md](MIGRATION.md#execution-contract)) until
+[#219](https://github.com/jaegertracing/jaeger-demo/issues/219) adds TLS there.
+
+- **Where the values live.** Only in those Secrets. They are in no file of this
+  repository, no Helm release and no rendered manifest. The roles, the role
+  mappings and the authentication settings are not secret: they are reviewed in
+  `examples/otel-demo/opensearch-values.yaml` and rendered as the ConfigMap
+  `opensearch-security-policy`.
+- **Who creates them.** A cluster administrator, once, before the first
+  deployment that references them:
+
+  <!-- not-rehearsed: an administrator's command with a placeholder; the opensearch-reset rehearsal calls the same function on kind -->
+  ```bash
+  python3 scripts/demo/opensearch_security.py bootstrap --context <kubeconfig-context>
+  ```
+
+  It creates each absent Secret: a random password per account, the internal
+  users with a bcrypt hash of each, and a new CA with one node certificate valid
+  for ten years. It hashes with the security plugin's own tool in a one-off Pod
+  in the `opensearch` namespace, which reads the passwords on standard input.
+  The Pod runs the image of the OpenSearch StatefulSet, or, before one exists,
+  the application version of the pinned chart. It needs `openssl`, PyYAML and,
+  for that second case, `helm`; `requirements` in place of `bootstrap` checks
+  them without a cluster. No value is printed, passed on a command line or
+  written to a file. An existing Secret is kept, so a second run changes
+  nothing, and an existing `jaeger` password is hashed, not replaced. `status`
+  in place of `bootstrap` reports `present`, `absent` or `incomplete` from the
+  key names alone and exits non-zero unless every Secret is present. A key with
+  an empty value counts as missing. The commands refuse an empty `--context`.
+  No workflow identity runs them.
+- **What a deployment checks.** Before its first write, a Helmfile apply reads
+  the names of the keys that hold a value in each Secret a release references,
+  and refuses the run while one is absent, naming it. A Pod that references a
+  missing Secret cannot start, and both the OpenSearch StatefulSet and Jaeger's
+  Deployment stop the running Pod before they start the replacement.
+- **What a deployment verifies.** After the OTel releases, a Helmfile apply's
+  public check signs in to Dashboards as a visitor and attempts one saved-object
+  write, which OpenSearch must refuse with 403. The 30-minute smoke check does the
+  same. A scripts-engine run checks the public Jaeger routes only and does not
+  make that attempt, so its success does not show that a visitor cannot write.
+- **The Jaeger configuration gate.** The gate accepts one reference,
+  `ES_PASSWORD` from the `jaeger` Secret and key in the OTel stack, and gives the
+  binary a fixed placeholder, because validation only has to resolve the name. A
+  literal `ES_PASSWORD` in that stack fails the gate, as does any other
+  environment value that is not a literal.
+- **The script path.** An upgrade with `examples/otel-demo/deploy-all.sh` reads
+  the Secrets of the releases in its scope before its first change and stops
+  while one is missing. `clean`, which only an administrator runs, deletes both
+  namespaces with the Secrets, so it creates the namespaces and runs `bootstrap`
+  again before it installs anything
+  ([OpenSearch credentials](../examples/otel-demo/README.md#opensearch-credentials)).
+- **Known gap.** `POST /api/ui_metric/report` on Dashboards stores usage
+  counters with the server's own identity (`kibanaserver`), and no Dashboards
+  setting removes the route. A visitor can add small counter documents, under
+  names the visitor chooses, to the Dashboards index. It cannot change or delete
+  an object, and the trace indices are unaffected. The maintainer accepted this
+  for [#42](https://github.com/jaegertracing/jaeger-demo/issues/42) on November
+  30, 2026; [#220](https://github.com/jaegertracing/jaeger-demo/issues/220)
+  tracks refusing the route at the public boundary.
+
+### Enabling the security plugin
+
+The plugin loads the policy and the internal users into its index on the first
+start with security enabled, and leaves the existing indices as they are. That
+start is one deployment:
+
+1. An administrator runs `bootstrap` and `status` reports every Secret present.
+2. Pause the schedule, merge, and dispatch with `engine=helmfile` and
+   `expected_config_sha`
+   ([When a change alters a release's objects](#when-a-change-alters-a-releases-objects)).
+   OpenSearch restarts once, so trace ingestion pauses until it and then
+   Dashboards and Jaeger are Ready.
+3. The run's own checks cover a fresh trace, the engine version and the refused
+   anonymous write. Also run the visitor checks of
+   [Verifying the deployment](../examples/otel-demo/README.md#verifying-the-deployment).
+
+Going back needs an order, because with the plugin disabled its index,
+`.opendistro_security`, is an ordinary index. An unsecured Dashboards would let
+any visitor read the password hashes in it and change the role mappings, and a
+later secured start would load that index, not the reviewed policy. So the index
+is deleted while no visitor can reach OpenSearch:
+
+1. Pause the schedule. Roll `opensearch` back to the `revisionBefore` of the
+   run's record
+   ([roll back to a recorded revision](cutover.md#roll-back-to-a-recorded-revision)).
+   The application version does not change, so this is not a downgrade.
+   Dashboards still has the secured configuration and cannot sign in to an
+   unsecured OpenSearch, so the public route serves nothing.
+2. Delete the index from inside the OpenSearch container, as the cluster
+   administrator, and check that it is gone:
+
+   <!-- not-rehearsed: part of the rollback, which no rehearsal runs -->
+   ```bash
+   kubectl -n opensearch exec opensearch-cluster-single-0 -c opensearch -- \
+     curl -fsS -X DELETE 'http://localhost:9200/.opendistro_security'
+   ```
+
+3. Only then roll `opensearch-dashboards` back to its `revisionBefore`, and
+   revert the change on `main` before the schedule is enabled again.
+
+A later attempt then starts from the reviewed policy and the Secrets again,
+because the plugin initializes an index that does not exist. This order has not
+been rehearsed; the kind rehearsal covers the change forward only.
+
+### Changing the security policy
+
+The plugin reads `config.yml`, `roles.yml` and `roles_mapping.yml` only when its
+index does not exist. After the first secured start, a merged edit to the roles
+or role mappings in `opensearch-values.yaml` changes the ConfigMap and nothing
+else: restarting the Pod does not apply it. An administrator applies it:
+
+<!-- not-rehearsed: an administrator's command with a placeholder; the opensearch-reset rehearsal calls the same function on kind -->
+```bash
+python3 scripts/demo/opensearch_security.py apply --context <kubeconfig-context>
+```
+
+It sends each role and role mapping of the committed file to the security REST
+API as `security-admin`, from inside the OpenSearch container, with the request
+and its credentials on standard input, and prints one HTTP status per entry. It
+does not send reserved entries, which the API refuses to change, does not delete
+a role that the file no longer has, and does not apply `config.yml`. The
+plugin's `securityadmin.sh` cannot be used here, because it needs TLS on the
+REST port. Run the visitor checks afterwards. Until someone applies an edit,
+the cluster keeps the policy it loaded, which the PR's review cannot see: state
+in the PR which edits need this step.
+
+### Replacing the credentials
+
+An administrator replaces one account's password with
+
+<!-- not-rehearsed: an administrator's command with placeholders; the opensearch-reset rehearsal calls the same function on kind -->
+```bash
+python3 scripts/demo/opensearch_security.py rotate --context <kubeconfig-context> --user <account>
+```
+
+for `jaeger`, `kibanaserver`, `workspace-bootstrap`, `demo-operator` or
+`security-admin`. It hashes a new random password, sends the hash to the
+security REST API as `security-admin`, then replaces the account's Secret and
+the account's hash in `opensearch-internal-users`, so that a later first start
+of the plugin would load the same password. If a Secret cannot be replaced
+after the cluster accepted the hash, it puts the previous password back in the
+running cluster and in the account's Secret, and says so. If that cannot be
+done either, it names what still holds the new password, and the account's
+readers fail until an administrator repairs it. One rotation runs at a time:
+the command creates the ConfigMap `opensearch/opensearch-security-rotation`
+first and deletes it last, and refuses without changing anything while it
+exists. An interrupted rotation leaves it; delete it once no rotation is
+running. It prints what to restart: the Jaeger Deployment for
+`jaeger`, the Dashboards Deployment for `kibanaserver`, and nothing for the
+accounts whose readers take the mounted file on every request. Pause the
+schedule for `jaeger` and `kibanaserver`, because the old password stops working
+at once and the reader fails until its restart. `bootstrap` never replaces a
+password: it refuses to create one for an account whose hash already exists.
+
+The certificates are independent of the accounts: delete
+`opensearch-security-certs`, run `bootstrap`, and restart the OpenSearch Pod
+during a paused schedule.
 
 ## Helmfile engine
 
@@ -861,7 +1045,9 @@ the pinned tools for every Helm and Helmfile call:
    `default/jaeger-demo-deployment-revisions`, which it requires; one `helm list`
    per release namespace; `helm history --max 1` for each selected release, which
    must agree with the listing in status and revision; for a companion install the
-   checks above; and the OpenSearch data claim and volume.
+   checks above; and the OpenSearch data claim and volume. On an apply it also reads
+   the key names of each Secret that a release references and an administrator
+   creates ([OpenSearch credentials](#opensearch-credentials)), and requires them.
 3. Runs `release_phases.run`: a release in any state but `deployed` or `failed`,
    or absent without a requested first install, stops the run here, before any
    write. Then the OCI releases (`default/prometheus`, `default/jaeger`,
@@ -1311,7 +1497,8 @@ sanitized, in the
 
    Without `--since` these are routine checks. They show the state at that
    moment: the public routes and pages over verified TLS, the Jaeger UI and its
-   analytics ID, Grafana database health, Dashboards status, one HotROD dispatch
+   analytics ID, Grafana database health, Dashboards status, an anonymous
+   Dashboards write that must be refused, one HotROD dispatch
    that the check itself completes, a recent span of the stack's service and a
    finite span-metrics bucket over the routine ten-minute rate
    ([public health checks](helmfile-applications.md#public-health-checks)). They

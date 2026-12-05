@@ -234,6 +234,11 @@ def exercise(cfg, context):
     admin("apply", "-f", "-", data=deployer_access.bindings(MANUAL, SCHEDULED))
     admin("-n", "default", "create", "configmap", deploy.STATE,
           *[f"--from-literal={name}=stale" for name in deploy.COMPONENTS])
+    # The Secrets an administrator creates outside the releases, which the engine requires before a write.
+    for release, secrets in helmfile_deploy.REQUIRED_SECRETS.items():
+        for name, keys in secrets:
+            admin("-n", release.split("/")[0], "create", "secret", "generic", name,
+                  *[f"--from-literal={key}=fixture" for key in keys])
     admin("apply", "-f", "-", data=fixture.CERTIFICATE_CRD)
     admin("wait", "--for", "condition=established", "--timeout=60s", "crd/certificates.cert-manager.io")
     workloads = [item for item in fixture.workloads()["items"] if item["kind"] != "StatefulSet"]
