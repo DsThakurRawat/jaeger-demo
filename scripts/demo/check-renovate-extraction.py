@@ -34,6 +34,9 @@ monitoring_hooks = {
 }
 monitoring_values = "examples/oci/monitoring-values.yaml"
 expected.update((monitoring_values, image) for image in monitoring_hooks)
+renovate_image = ("scripts/utils/renovate-discovery.sh", "ghcr.io/renovatebot/renovate")
+expected.add(renovate_image)
+digest_checked = {(monitoring_values, image) for image in monitoring_hooks} | {renovate_image}
 tool_lock = "scripts/demo/helmfile-tools.lock.json"
 for tool in ("helm/helm", "helmfile/helmfile", "databus23/helm-diff", "yannh/kubeconform"):
     expected.add((tool_lock, tool))
@@ -46,7 +49,7 @@ with open(sys.argv[1], encoding="utf-8") as source:
                 for package in files:
                     for dep in package["deps"]:
                         file, image = package["packageFile"], dep["depName"]
-                        if file == monitoring_values and image in monitoring_hooks:
+                        if (file, image) in digest_checked:
                             if dep.get("datasource") != "docker" or not re.fullmatch(
                                     r"sha256:[0-9a-f]{64}", dep.get("currentDigest", "")):
                                 raise SystemExit(f"Renovate did not extract the Docker digest for {image}")

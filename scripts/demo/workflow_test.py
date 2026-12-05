@@ -738,20 +738,32 @@ class WorkflowTests(unittest.TestCase):
 
     def test_kind_and_its_node_image_have_one_pin_across_the_ci_jobs(self):
         source = (WORKFLOWS / 'ci.yml').read_text()
-        jobs = yaml.safe_load(source)['jobs']
+        workflow = yaml.safe_load(source)
+        # One workflow-level definition; every fixture job reads it (#207).
+        env = workflow['env']
+        kind_version = env['KIND_VERSION']
+        kind_sha = env['KIND_SHA256']
+        node_image = env['KIND_NODE_IMAGE']
+        self.assertRegex(kind_version, r'^v\d+\.\d+\.\d+$')
+        self.assertRegex(kind_sha, r'^[0-9a-f]{64}$')
+        self.assertRegex(node_image, r'^kindest/node:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$')
+        jobs = workflow['jobs']
         runs = {name: '\n'.join(step.get('run', '') for step in job['steps']) for name, job in jobs.items()}
-        versions = re.findall(r'kind/releases/download/(v\d+\.\d+\.\d+)/kind-linux-amd64', source)
-        digests = re.findall(r"echo '([0-9a-f]{64})  kind' \| sha256sum --check", source)
-        images = re.findall(r'kindest/node:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}', source)
-        # The adoption, deployer-access and operations jobs each download kind; all change together.
-        self.assertEqual(3, len(versions))
-        self.assertEqual(len(versions), len(digests))
-        self.assertEqual(1, len(set(zip(versions, digests))))
-        self.assertEqual(1, len(set(images)))
+        # The adoption, deployer-access and operations jobs each download kind and create
+        # clusters from the node image; they read the definition, never a literal.
         for name in ('adoption', 'deployer-access', 'operations'):
             with self.subTest(job=name):
-                self.assertIn('kind-linux-amd64', runs[name])
-                self.assertIn(images[0], runs[name])
+                self.assertIn('kind/releases/download/${{ env.KIND_VERSION }}/kind-linux-amd64', runs[name])
+                self.assertIn("echo '${{ env.KIND_SHA256 }}  kind' | sha256sum --check", runs[name])
+                self.assertIn('--image ${{ env.KIND_NODE_IMAGE }}', runs[name])
+        # No literal copy survives in the workflow outside the definition itself.
+        self.assertEqual([], re.findall(r'kind/releases/download/v\d+\.\d+\.\d+/kind-linux-amd64', source))
+        self.assertEqual([], re.findall(r"echo '[0-9a-f]{64}  kind' \| sha256sum --check", source))
+        self.assertEqual([node_image], re.findall(r'kindest/node:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}', source))
+        # The documented rehearsal command and its kind note are second locations of the pins.
+        doc = (ROOT / 'docs/helmfile-companions.md').read_text()
+        self.assertEqual([node_image], re.findall(r'kindest/node:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}', doc))
+        self.assertIn(f'kind {kind_version.removeprefix("v")} and its Kubernetes', doc)
 
     def test_deployer_access_job_uses_a_literal_kubectl_digest_and_the_audited_kind_config(self):
         job = yaml.safe_load((WORKFLOWS / 'ci.yml').read_text())['jobs']['deployer-access']

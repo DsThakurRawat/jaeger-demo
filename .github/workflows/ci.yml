@@ -15,6 +15,14 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # One definition of the kind fixture pins for every job below (#207).
+  # KIND_SHA256 is the SHA-256 of kind-linux-amd64 from the KIND_VERSION release.
+  KIND_VERSION: v0.33.0
+  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+  KIND_NODE_IMAGE: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+
 jobs:
   tests:
     name: Demo tests
@@ -82,11 +90,11 @@ jobs:
     - name: Create the disposable Kubernetes fixture
       working-directory: ${{ runner.temp }}
       run: |
-        curl --fail --location --silent --show-error --output kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
-        echo 'aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind' | sha256sum --check
+        curl --fail --location --silent --show-error --output kind https://github.com/kubernetes-sigs/kind/releases/download/${{ env.KIND_VERSION }}/kind-linux-amd64
+        echo '${{ env.KIND_SHA256 }}  kind' | sha256sum --check
         chmod u+x kind
         ./kind create cluster --name jaeger-demo-adoption-fixture --kubeconfig "$RUNNER_TEMP/fixture.yaml" \
-          --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+          --image ${{ env.KIND_NODE_IMAGE }}
     - name: Check ownership transfer, no-op apply and retention
       run: |
         python3 scripts/demo/helmfile_tools.py run -- python3 scripts/demo/rehearsals/companion-adoption/exercise.py \
@@ -98,7 +106,7 @@ jobs:
       run: |
         ./kind delete cluster --name jaeger-demo-adoption-fixture --kubeconfig "$RUNNER_TEMP/fixture.yaml"
         ./kind create cluster --name jaeger-demo-phases-fixture --kubeconfig "$RUNNER_TEMP/phases-fixture.yaml" \
-          --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+          --image ${{ env.KIND_NODE_IMAGE }}
     - name: Verify failed-release retry, pending states, the OCI gate and direct Helmfile flags
       run: |
         python3 scripts/demo/helmfile_tools.py run -- python3 scripts/demo/rehearsals/release-phases/exercise.py \
@@ -109,7 +117,7 @@ jobs:
       run: |
         ./kind delete cluster --name jaeger-demo-phases-fixture --kubeconfig "$RUNNER_TEMP/phases-fixture.yaml"
         ./kind create cluster --name jaeger-demo-reset-fixture --kubeconfig "$RUNNER_TEMP/reset-fixture.yaml" \
-          --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+          --image ${{ env.KIND_NODE_IMAGE }}
     - name: Rehearse the OpenSearch trace reset under the committed manual role
       run: |
         python3 scripts/demo/helmfile_tools.py run -- python3 scripts/demo/rehearsals/opensearch-reset/exercise.py \
@@ -153,8 +161,8 @@ jobs:
       working-directory: ${{ runner.temp }}
       timeout-minutes: 2
       run: |
-        curl --fail --location --silent --show-error --output kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
-        echo 'aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind' | sha256sum --check
+        curl --fail --location --silent --show-error --output kind https://github.com/kubernetes-sigs/kind/releases/download/${{ env.KIND_VERSION }}/kind-linux-amd64
+        echo '${{ env.KIND_SHA256 }}  kind' | sha256sum --check
         chmod u+x kind
     # From the repository root: kind resolves the audit policy's relative path against it.
     - name: Create the disposable Kubernetes fixture with an API audit log
@@ -162,7 +170,7 @@ jobs:
       run: |
         "$RUNNER_TEMP/kind" create cluster --name jaeger-demo-deployer-fixture --kubeconfig "$RUNNER_TEMP/fixture.yaml" \
           --config scripts/demo/rehearsals/deployer-access/kind.yaml \
-          --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+          --image ${{ env.KIND_NODE_IMAGE }}
     - name: Check the role and run the scheduled monitoring upgrade as its holder
       timeout-minutes: 26
       run: |
@@ -195,11 +203,11 @@ jobs:
       working-directory: ${{ runner.temp }}
       timeout-minutes: 8
       run: |
-        curl --fail --location --silent --show-error --output kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
-        echo 'aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind' | sha256sum --check
+        curl --fail --location --silent --show-error --output kind https://github.com/kubernetes-sigs/kind/releases/download/${{ env.KIND_VERSION }}/kind-linux-amd64
+        echo '${{ env.KIND_SHA256 }}  kind' | sha256sum --check
         chmod u+x kind
         ./kind create cluster --name jaeger-demo-operations-fixture --kubeconfig "$RUNNER_TEMP/operations-fixture.yaml" \
-          --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+          --image ${{ env.KIND_NODE_IMAGE }}
     - name: Run the Helmfile deploy driver as the deployer
       timeout-minutes: 30
       run: |
@@ -213,7 +221,7 @@ jobs:
       run: |
         ./kind delete cluster --name jaeger-demo-operations-fixture --kubeconfig "$RUNNER_TEMP/operations-fixture.yaml"
         ./kind create cluster --name jaeger-demo-runbook-fixture --kubeconfig "$RUNNER_TEMP/runbook-fixture.yaml" \
-          --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+          --image ${{ env.KIND_NODE_IMAGE }}
     - name: Rehearse the adoption runbook as the deployer
       timeout-minutes: 35
       run: |

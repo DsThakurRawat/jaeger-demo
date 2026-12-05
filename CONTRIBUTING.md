@@ -127,9 +127,12 @@ deployment.
   them and carries a literal SHA-256; replace it with the digest of the new
   release in the same commit.
 - **kind.** The `adoption`, `deployer-access` and `operations` jobs in `.github/workflows/ci.yml`
-  each download kind with a literal SHA-256 and create their clusters from the
-  same `kindest/node` image digest. Change all three jobs together;
-  `scripts/demo/workflow_test.py` fails while they differ.
+  read the kind version, its SHA-256 and the `kindest/node` image from the workflow-level
+  `env` definition (`KIND_VERSION`, `KIND_SHA256` and `KIND_NODE_IMAGE`). Change the three
+  values together: `KIND_SHA256` is the SHA-256 of `kind-linux-amd64` from the kind release,
+  and the node image's version follows the Kubernetes schema version above. The documented
+  rehearsal command in `docs/helmfile-companions.md` carries the same image, and
+  `scripts/demo/workflow_test.py` fails on a literal left in a job or a drifted doc copy.
 - **Chart objects.** The deployer role is derived from the object inventory in
   `ops/rbac/chart-objects.json`. After a chart pin changes, run
   `python3 scripts/demo/helmfile_tools.py run -- python3 scripts/demo/chart_objects.py --check`.
@@ -166,8 +169,9 @@ deployment.
 ## Renovate discovery
 
 The `Renovate discovery` CI check validates configuration and verifies actual
-extraction of every hosted dependency location. With Docker available, reproduce it
-without credentials:
+extraction of every hosted dependency location. It runs the pinned
+`ghcr.io/renovatebot/renovate` image, which Renovate updates itself. With Docker
+available, reproduce it without credentials:
 
 ```bash
 make renovate-discovery
