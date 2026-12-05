@@ -83,6 +83,12 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
   relabels the release's objects and restarts no Pod
   ([#227](https://github.com/jaegertracing/jaeger-demo/pull/227)).
 
+- The Helmfile engine and local checks use Helmfile 1.8.5 instead of 1.8.4,
+  with the four archive checksums refreshed from the publisher's checksum file.
+  The release bumps dependencies, embeds Helm 4.3.2 (the version already
+  pinned) and stringifies non-string map keys in values files
+  ([#200](https://github.com/jaegertracing/jaeger-demo/pull/200)).
+
 ### Fixed
 
 - The Helmfile runbook rehearsal in the `operations` CI job no longer fails now

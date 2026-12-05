@@ -1023,7 +1023,7 @@ commits, and the record names each:
 
 Before the first step that holds the OCI API key:
 
-1. **Prepare the pinned Helmfile toolchain** verifies Helm 4.3.2, Helmfile 1.8.4,
+1. **Prepare the pinned Helmfile toolchain** verifies Helm 4.3.2, Helmfile 1.8.5,
    helm-diff 3.15.15 and kubeconform against `scripts/demo/helmfile-tools.lock.json`.
 2. **Prepare the pinned charts** builds the Jaeger chart, fails unless its checkout
    is at `JAEGER_CHART_COMMIT` of `scripts/demo/jaeger-chart.sh`, checks its
