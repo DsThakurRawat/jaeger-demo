@@ -134,8 +134,8 @@ an authoritative last-known-good image-digest store.
 Keep a sanitized release summary with the configuration history. Keep detailed
 operational records privately through migration acceptance and while any recorded
 revision remains a supported rollback target. Where that private record is kept,
-who can read it and for how long are the maintainer's decision at
-[final acceptance](#final-acceptance-checklist) and are not recorded here yet; expiring
+who can read it and for how long are the maintainer's decision. It was left open
+at [final acceptance](#final-acceptance-checklist) and is not recorded here yet; expiring
 GitHub logs and artifacts alone are insufficient. Never publish Secret contents,
 credentials, raw Helm values or unreviewed configuration payloads.
 

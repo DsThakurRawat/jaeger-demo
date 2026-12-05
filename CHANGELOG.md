@@ -20,6 +20,17 @@ Jaeger and HotROD product changes are recorded in the
 [core changelog](https://github.com/jaegertracing/jaeger/blob/main/CHANGELOG.md).
 Earlier hosted-demo history is in core up to the extraction cutoff below.
 
+## 2026-12-05
+
+### Changed
+
+- `docs/MIGRATION.md` records the maintainer's acceptance of phase 7, the
+  Helmfile cutover, and ticks its three exit criteria. The post-adoption
+  refactors of phase 8 may now start. Where the private release record is kept
+  and for how long stays open
+  ([#241](https://github.com/jaegertracing/jaeger-demo/pull/241),
+  refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
+
 ## 2026-12-04
 
 ### Security
