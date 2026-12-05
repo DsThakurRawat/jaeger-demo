@@ -38,6 +38,15 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
   ([#240](https://github.com/jaegertracing/jaeger-demo/pull/240),
   refs [#42](https://github.com/jaegertracing/jaeger-demo/issues/42)).
 
+- `CONTRIBUTING.md` has the procedure for completing a Renovate chart or tool
+  version update: the lock and inventory refresh a maintainer pushes to the bot's
+  branch, the changelog entry, and who can approve after that push. A
+  `renovate.json` rule no longer describes a daily check against a monthly
+  schedule the file never set; the docs now say that the hosted app's run cadence
+  provides the check
+  ([#232](https://github.com/jaegertracing/jaeger-demo/pull/232),
+  fixes [#209](https://github.com/jaegertracing/jaeger-demo/issues/209)).
+
 ### Fixed
 
 - The Helmfile runbook rehearsal in the `operations` CI job no longer fails now

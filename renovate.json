@@ -92,7 +92,7 @@
   "automerge": false,
   "packageRules": [
     {
-      "description": "Review hosted demo updates daily, independently of the monthly repository schedule",
+      "description": "Raise hosted demo updates on any Renovate run and never automerge them, whatever the repository defaults become",
       "matchFileNames": [
         "examples/oci/**",
         "examples/otel-demo/**",

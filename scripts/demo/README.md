@@ -5,8 +5,10 @@ SPDX-License-Identifier: Apache-2.0
 
 # Hosted demo maintenance
 
-Renovate checks the two hosted demo directories daily. Releases must be at least seven days old, and maintainers review
-every update. OpenSearch and Dashboards remain a matched chart pair. Other updates
+Renovate proposes updates for the two hosted demo directories on every run of its hosted app, with no schedule
+restriction in `renovate.json`. Releases must be at least seven days old, and maintainers review
+every update; a chart or tool version update also needs a maintainer's push
+([completing a Renovate update](../../CONTRIBUTING.md#completing-a-renovate-update)). OpenSearch and Dashboards remain a matched chart pair. Other updates
 are grouped by deployment component. Charts own their bundled image versions;
 direct image overrides and load-generator requirements are tracked separately.
 OpenSearch stays within its configured major line until a reviewed migration or
