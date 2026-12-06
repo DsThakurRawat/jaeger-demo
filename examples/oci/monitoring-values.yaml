@@ -51,8 +51,15 @@ grafana:
   testFramework:
     enabled: false
   # Allow index creation and plugin installation to finish before liveness checks.
+  # The chart's liveness path is /healthz, which does not depend on the database.
+  # With serve_from_sub_path, Grafana answers /healthz with a 301 to the public
+  # /grafana/healthz, which the kubelet counts as a pass without following, so
+  # probe the sub-path directly. Readiness stays on /api/health, which answers
+  # at the root.
   livenessProbe:
     initialDelaySeconds: 600
+    httpGet:
+      path: /grafana/healthz
   grafana.ini:
     server:
       domain: demo.jaegertracing.io

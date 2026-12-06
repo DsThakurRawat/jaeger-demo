@@ -21,7 +21,7 @@ PUBLIC_JAEGER_URL="${JAEGER_DEMO_PUBLIC_JAEGER_URL:-${JAEGER_OTEL_DEMO_JAEGER_UR
 RUN_PUBLIC_SMOKE_TESTS="${RUN_PUBLIC_SMOKE_TESTS:-false}"
 DEPLOY_SCOPE="${JAEGER_DEMO_DEPLOY_SCOPE:-${JAEGER_OTEL_DEMO_DEPLOY_SCOPE:-jaeger}}"
 # renovate: datasource=helm depName=opentelemetry-demo registryUrl=https://open-telemetry.github.io/opentelemetry-helm-charts
-OTEL_DEMO_CHART_VERSION="0.42.7"
+OTEL_DEMO_CHART_VERSION="0.42.8"
 # renovate: datasource=helm depName=opensearch registryUrl=https://opensearch-project.github.io/helm-charts
 OPENSEARCH_CHART_VERSION="3.10.0"
 # renovate: datasource=helm depName=opensearch-dashboards registryUrl=https://opensearch-project.github.io/helm-charts
@@ -742,7 +742,7 @@ main() {
     wait_for_service_endpoints jaeger jaeger-hotrod 180
 
     log "Deploying HotROD trace generator"
-    kubectl -n jaeger create configmap trace-script --from-file="$SCRIPT_DIR/generate_traces.py" --from-file="$SCRIPT_DIR/load-generator/requirements.txt" --dry-run=client -o yaml | kubectl apply -f -
+    kubectl -n jaeger create configmap trace-script --from-file="$SCRIPT_DIR/../trace-generator/generate_traces.py" --dry-run=client -o yaml | kubectl apply -f -
     kubectl apply -n jaeger -f "$SCRIPT_DIR/load-generator.yaml"
     kubectl rollout restart deployment/trace-generator -n jaeger
     wait_for_deployment jaeger trace-generator "${ROLLOUT_TIMEOUT}s"

@@ -393,7 +393,11 @@ elif command == "curl":
         self.assertEqual(1, rendered.count("readinessProbe:"))
         liveness = rendered.split("livenessProbe:")[1].split("readinessProbe:")[0]
         self.assertIn("initialDelaySeconds: 600", liveness)
-        self.assertIn("path: /api/health", liveness)
+        # /healthz answers a 301 under serve_from_sub_path; the sub-path answers 200.
+        self.assertIn("path: /grafana/healthz", liveness)
+        self.assertIn("port: grafana", liveness)
+        readiness = rendered.split("readinessProbe:")[1]
+        self.assertIn("path: /api/health", readiness)
 
     def test_monitoring_render_keeps_its_hooks_secrets_and_hook_role(self):
         values_file = deploy.ROOT / "examples/oci/monitoring-values.yaml"

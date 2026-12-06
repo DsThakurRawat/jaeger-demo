@@ -1,9 +1,9 @@
 {
   "charts": {
-    "kube-prometheus-stack-93.9.0.tgz": "b45d041d3f97c645c13dabc5d54af4cb1409644317b81eb2490be20cb2d6e718",
+    "kube-prometheus-stack-93.11.1.tgz": "709acb9e9c8761966d517b2e7d355079319131e8044593e6a8a27a67575ff667",
     "opensearch-3.10.0.tgz": "e42d5084e3e440c61dceb19def26b28a5586a6693a57229081e4caee70a4356b",
     "opensearch-dashboards-3.10.0.tgz": "02a1adc978fce8a1e91fe94ec328dc8fd2d51ac0ca00d497c98c5ba2b8d975d6",
-    "opentelemetry-demo-0.42.7.tgz": "8641be206f5282f3c489a4fd8481d343039d1c21298e37feb6d324e6997a3f89"
+    "opentelemetry-demo-0.42.8.tgz": "c2036741c35424e26bace06471c342f82e4ebcae7a1d2afebb72bd9b427c0aa6"
   },
   "jaegerDependencies": {
     "cassandra-0.15.3.tgz": "8ea809ac1c97c0419e48b6829146afb9fc08ce6a43ca1ca0a3674193e8418a28",

@@ -192,7 +192,10 @@ Under either engine the run resolves the Jaeger and HotROD snapshot images from
 upstream `main` when it starts and uses the reviewed configuration on main.
 Renovate proposes chart, image and dependency changes for maintainer review, with
 a seven-day release-age policy and manual merges, and the next daily run applies
-what was merged. Unchanged storage, monitoring and sample-application inputs retain
+what was merged. A chart or tool version update cannot merge until a maintainer
+pushes the refreshed lock files and the changelog entry to the bot's branch. CI
+builds them as a patch for that push
+([completing a Renovate update](../CONTRIBUTING.md#completing-a-renovate-update)). Unchanged storage, monitoring and sample-application inputs retain
 their current releases.
 
 Generated trace history is disposable. No workflow or script takes or restores a
@@ -1020,7 +1023,7 @@ commits, and the record names each:
 
 Before the first step that holds the OCI API key:
 
-1. **Prepare the pinned Helmfile toolchain** verifies Helm 4.3.2, Helmfile 1.8.4,
+1. **Prepare the pinned Helmfile toolchain** verifies Helm 4.3.2, Helmfile 1.8.5,
    helm-diff 3.15.15 and kubeconform against `scripts/demo/helmfile-tools.lock.json`.
 2. **Prepare the pinned charts** builds the Jaeger chart, fails unless its checkout
    is at `JAEGER_CHART_COMMIT` of `scripts/demo/jaeger-chart.sh`, checks its

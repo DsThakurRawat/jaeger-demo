@@ -28,7 +28,7 @@ IMAGE_PULL_POLICY="${JAEGER_DEMO_IMAGE_PULL_POLICY:-IfNotPresent}"
 PUBLIC_BASE_URL="${JAEGER_DEMO_PUBLIC_BASE_URL:-https://demo.jaegertracing.io}"
 RUN_PUBLIC_SMOKE_TESTS="${RUN_PUBLIC_SMOKE_TESTS:-false}"
 # renovate: datasource=helm depName=kube-prometheus-stack registryUrl=https://prometheus-community.github.io/helm-charts
-PROMETHEUS_STACK_CHART_VERSION="${PROMETHEUS_STACK_CHART_VERSION:-93.9.0}"
+PROMETHEUS_STACK_CHART_VERSION="${PROMETHEUS_STACK_CHART_VERSION:-93.11.1}"
 CLEAN_UNINSTALL_TIMEOUT="${JAEGER_DEMO_CLEAN_UNINSTALL_TIMEOUT:-10m0s}"
 
 if [[ -n "${EXPECTED_CONFIG_SHA:-}" ]]; then
@@ -224,7 +224,7 @@ fi
 if deploy_jaeger; then
   # Create ConfigMap for Trace Generator
   echo "🔵 Step 3: Creating ConfigMap for Trace Generator..."
-  kubectl create configmap trace-script --from-file=./load-generator/generate_traces.py --from-file=./load-generator/requirements.txt --dry-run=client -o yaml | kubectl apply -f -
+  kubectl create configmap trace-script --from-file=../trace-generator/generate_traces.py --dry-run=client -o yaml | kubectl apply -f -
 
   # Deploy Trace Generator Pod
   echo "🟡 Step 4: Deploying Trace Generator Pod..."

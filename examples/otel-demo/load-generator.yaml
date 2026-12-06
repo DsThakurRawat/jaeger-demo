@@ -24,8 +24,6 @@ spec:
           items:
           - key: generate_traces.py
             path: generate_traces.py
-          - key: requirements.txt
-            path: requirements.txt
       containers:
       - name: trace-generator
         image: docker.io/library/python:3.15.1-slim@sha256:533b0b2f9b5d46fd097091cf826f27902f1d6c3bca714b6dc74551356aa97a51
@@ -33,7 +31,7 @@ spec:
           - /bin/sh
           - -c
           - |
-            pip install --no-cache-dir -r /app/requirements.txt && python /app/generate_traces.py
+            python /app/generate_traces.py
         env:
         - name: TARGET_URL
           value: "http://jaeger-hotrod.jaeger.svc.cluster.local/dispatch"

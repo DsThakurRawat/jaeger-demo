@@ -363,10 +363,29 @@ class CommandTests(unittest.TestCase):
         for mode in ("--check", "--write"):
             with self.subTest(mode=mode):
                 status, out, err = self.run_main(mode, found, crds=changed)
-                self.assertEqual(1, status)
+                self.assertEqual(c.CRD_DRIFT_ONLY, status)
                 self.assertIn("CRD rendered but not granted: widgets.monitoring.coreos.com", out)
                 self.assertIn("CRD granted but not rendered: probes.monitoring.coreos.com", out)
                 self.assertIn("named CRD get grant", err)
+
+    def test_the_crd_drift_status_means_the_inventory_is_complete(self):
+        # pin_refresh.py keeps its patch on this status alone, so no run that left the inventory short may return it.
+        self.assertNotIn(c.CRD_DRIFT_ONLY, (0, 1, 2))
+        granted = c.granted_crds(c.deployer_access.ROLES)
+        changed = granted | {"widgets.monitoring.coreos.com"}
+        found, chart, _supplement, _hook = self.drifted()
+        before = self.path.read_text()
+        status, _out, err = self.run_main("--check", found, crds=changed)
+        self.assertEqual((1, before), (status, self.path.read_text()))
+        self.assertIn("named CRD get grant", err)
+        # The message is printed before the write. A write that fails after it is not the drift status.
+        with patch.object(c, "rewrite", side_effect=OSError("disk full")), self.assertRaisesRegex(OSError, "disk full"):
+            self.run_main("--write", found, crds=changed)
+        self.assertEqual(before, self.path.read_text())
+        status, _out, _err = self.run_main("--write", found, crds=changed)
+        self.assertEqual(c.CRD_DRIFT_ONLY, status)
+        self.assertIn(chart, json.loads(self.path.read_text())["records"])
+        self.assertEqual(c.CRD_DRIFT_ONLY, self.run_main("--check", found, crds=changed)[0])
 
     def test_the_crd_render_includes_crds_with_the_toolchain_kubernetes_version(self):
         seen = {}

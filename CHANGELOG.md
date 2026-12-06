@@ -20,7 +20,7 @@ Jaeger and HotROD product changes are recorded in the
 [core changelog](https://github.com/jaegertracing/jaeger/blob/main/CHANGELOG.md).
 Earlier hosted-demo history is in core up to the extraction cutoff below.
 
-## 2026-12-05
+## 2026-12-06
 
 ### Changed
 
@@ -31,12 +31,86 @@ Earlier hosted-demo history is in core up to the extraction cutoff below.
   image, which Renovate updates itself
   ([#242](https://github.com/jaegertracing/jaeger-demo/pull/242),
   fixes [#207](https://github.com/jaegertracing/jaeger-demo/issues/207)).
+
+## 2026-12-05
+
+### Added
+
+- The read-only `Pin refresh patch` job builds, for a Renovate chart or tool
+  version update, the refreshed chart archive lock, chart object inventory, tool
+  checksums and a changelog entry, and attaches them as a patch. A maintainer
+  reviews, commits and pushes it; the job holds no secret and cannot write
+  ([#234](https://github.com/jaegertracing/jaeger-demo/pull/234),
+  fixes [#233](https://github.com/jaegertracing/jaeger-demo/issues/233)).
+
+### Changed
+
+- The two hosted HotROD trace generators are one parameterized standard-library
+  script, `examples/trace-generator/generate_traces.py`, so the pods no longer
+  install `requests` at startup. Each stack keeps its target URL and request
+  interval through its Deployment's `TARGET_URL` and `SLEEP_SECONDS`: the OCI
+  stack dispatches to `jaeger-hotrod.default` every 10s, the OTel stack to
+  `jaeger-hotrod.jaeger` every 5s
+  ([#176](https://github.com/jaegertracing/jaeger-demo/pull/176),
+  refs [#221](https://github.com/jaegertracing/jaeger-demo/issues/221)).
 - `docs/MIGRATION.md` records the maintainer's acceptance of phase 7, the
   Helmfile cutover, and ticks its three exit criteria. The post-adoption
   refactors of phase 8 may now start. Where the private release record is kept
   and for how long stays open
   ([#241](https://github.com/jaegertracing/jaeger-demo/pull/241),
   refs [#1](https://github.com/jaegertracing/jaeger-demo/issues/1)).
+
+- `docs/MIGRATION.md` records the two rollouts for the OpenSearch credentials and
+  the read-only Dashboards, of December 3 and 4, and the scheduled run of
+  December 5 that followed them, with the limits of that evidence and what is
+  still open
+  ([#240](https://github.com/jaegertracing/jaeger-demo/pull/240),
+  refs [#42](https://github.com/jaegertracing/jaeger-demo/issues/42)).
+
+- `CONTRIBUTING.md` has the procedure for completing a Renovate chart or tool
+  version update: the lock and inventory refresh a maintainer pushes to the bot's
+  branch, the changelog entry, and who can approve after that push. A
+  `renovate.json` rule no longer describes a daily check against a monthly
+  schedule the file never set; the docs now say that the hosted app's run cadence
+  provides the check
+  ([#232](https://github.com/jaegertracing/jaeger-demo/pull/232),
+  fixes [#209](https://github.com/jaegertracing/jaeger-demo/issues/209)).
+
+- `chart_objects.py` exits with status 3, no longer 1, when every object has its
+  record and only the rendered CRD names differ from the deployer role's named
+  grant, so that a caller can tell a written inventory from a failed run
+  ([#234](https://github.com/jaegertracing/jaeger-demo/pull/234)).
+
+- The kube-prometheus-stack chart pin moves from 93.9.0 to 93.11.1, with the
+  Grafana chart 14.6.1. The next deployment replaces Grafana 13.3.1 with 13.3.2
+  and Alertmanager v0.35.0 with v0.35.1, and updates the bundled dashboards. The
+  Grafana chart's liveness probe moves from `/api/health` to `/healthz`; under the
+  demo's sub-path Grafana answers `/healthz` with a redirect, so the probe now
+  checks `/grafana/healthz`. The operator, CRDs and deployer role are unchanged
+  ([#230](https://github.com/jaegertracing/jaeger-demo/pull/230)).
+
+- The opentelemetry-demo chart pin moves from 0.42.7 to 0.42.8. The chart
+  changes only its version and README: images, subcharts and templates are the
+  same, and the version label is not on any Pod template, so the next deployment
+  relabels the release's objects and restarts no Pod
+  ([#227](https://github.com/jaegertracing/jaeger-demo/pull/227)).
+
+- The Helmfile engine and local checks use Helmfile 1.8.5 instead of 1.8.4,
+  with the four archive checksums refreshed from the publisher's checksum file.
+  The release bumps dependencies, embeds Helm 4.3.2 (the version already
+  pinned) and stringifies non-string map keys in values files
+  ([#200](https://github.com/jaegertracing/jaeger-demo/pull/200)).
+
+### Fixed
+
+- The Helmfile runbook rehearsal in the `operations` CI job no longer fails now
+  and then at `ownership-apply` for `jaeger`. It reads every ownership plan,
+  for adoption and de-adoption, only once the trace generators' old Pods have
+  finished terminating; before, only de-adoption waited. The runbook, the
+  planner and the patch script are unchanged: a plan that is stale is still
+  refused without a write
+  ([#236](https://github.com/jaegertracing/jaeger-demo/pull/236),
+  fixes [#235](https://github.com/jaegertracing/jaeger-demo/issues/235)).
 
 ## 2026-12-04
 
