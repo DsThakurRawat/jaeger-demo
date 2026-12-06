@@ -506,7 +506,7 @@ one.
 | --- | --- | --- |
 | The manual identity's OCI API signing key | Environment `demo-apply`: `OCI_CLI_USER`, `OCI_CLI_TENANCY`, `OCI_CLI_FINGERPRINT`, `OCI_CLI_KEY_CONTENT`, `OCI_CLI_REGION`, `OKE_CLUSTER_OCID` | Manual runs of the three writer workflows |
 | The scheduled identity's OCI API signing key | Environment `demo-scheduled`: the same six names | The scheduled deploy run |
-| The Slack webhook of the workflows | Repository secret `SLACK_WEBHOOK_URL` | `ci-deploy-demo.yml`, `demo-run-observer.yml`, `demo-smoke.yml` |
+| The Slack webhook of the workflows | Repository secret `SLACK_WEBHOOK_URL` | `ci-deploy-demo.yml`, `ci-opensearch-reset.yml`, `ci-opensearch-volume-expand.yml`, `demo-run-observer.yml`, `demo-smoke.yml` |
 | The Slack webhook of Alertmanager | Secret `default/alertmanager-slack-webhook`, key `url`, created by an administrator ([OpenSearch disk alerts](../examples/otel-demo/README.md#opensearch-disk-alerts)) | The OpenSearch disk alerts |
 | The OpenSearch passwords of the internal users `jaeger`, `kibanaserver`, `workspace-bootstrap`, `demo-operator` and `security-admin`, their hashes and the transport certificates | Seven Secrets in `jaeger` and `opensearch`, created by an administrator with `scripts/demo/opensearch_security.py bootstrap` and replaced with `rotate` ([OpenSearch credentials](releases.md#opensearch-credentials), [replacing the credentials](releases.md#replacing-the-credentials)) | Jaeger and its index cleaner, the Dashboards server and its sidecar, the operator scripts, an administrator |
 

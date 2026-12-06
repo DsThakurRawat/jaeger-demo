@@ -197,7 +197,9 @@ flowchart TB
     job -. "one writer at a time" .- group
     writers -. "one writer at a time" .- group
     job -- "failed, cancelled or timed out" --> slack
+    writers -- "failed, cancelled or timed out" --> slack
     job -. "completed run" .-> observer
+    writers -. "completed run" .-> observer
     observer --> slack
 
 ```

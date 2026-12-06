@@ -29,10 +29,14 @@ jobs:
     if: github.ref == 'refs/heads/main'
     environment: demo-apply
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Every step has its own limit, and together they stay 5m under the job
+    # limit, so no stalled step can keep the failure notification from running.
+    # The expansion step stops at 55m, 5m after the script's own 50m wait.
+    timeout-minutes: 85
 
     steps:
     - name: Checkout demo configuration
+      timeout-minutes: 2
       uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
       with:
         ref: ${{ github.sha }}
@@ -43,6 +47,7 @@ jobs:
     # from source except PyYAML, which has no wheel for the runner's Python
     # (docs/deployer-access.md).
     - name: Install the hash-verified OCI CLI
+      timeout-minutes: 8
       env:
         PIP_CONSTRAINT: ${{ github.workspace }}/scripts/demo/oci-cli-constraints.txt
       run: |
@@ -52,6 +57,7 @@ jobs:
     # kubeconfig runs the OCI CLI for a token, so every kubectl and helm call needs it.
     # The action runs pip itself; with no index it cannot download anything here.
     - name: Configure kubectl with OKE
+      timeout-minutes: 2
       uses: oracle-actions/configure-kubectl-oke@77a733d79446dabe7bf0e58eb56197d33ce4dc58 # v1.5.0
       env:
         PIP_CONSTRAINT: ${{ github.workspace }}/scripts/demo/oci-cli-constraints.txt
@@ -66,6 +72,7 @@ jobs:
         enablePrivateEndpoint: false
 
     - name: Verify OCI CLI version
+      timeout-minutes: 1
       run: python scripts/demo/verify_oci_cli.py
 
     # Stop before any change when the credential lacks part of the reviewed role
@@ -82,7 +89,9 @@ jobs:
         OCI_CLI_REGION: ${{ secrets.OCI_CLI_REGION }}
       run: python scripts/demo/deployer_access.py check --self --identity manual
 
+    # Stop inside the job limit so the notification still runs.
     - name: Expand and verify the OpenSearch volume
+      timeout-minutes: 55
       env:
         OCI_CLI_USER: ${{ secrets.OCI_CLI_USER }}
         OCI_CLI_TENANCY: ${{ secrets.OCI_CLI_TENANCY }}
@@ -90,3 +99,26 @@ jobs:
         OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_CLI_KEY_CONTENT }}
         OCI_CLI_REGION: ${{ secrets.OCI_CLI_REGION }}
       run: bash examples/otel-demo/opensearch-expand-volume.sh
+
+    # A cancelled or timed-out job is not a failure() and would otherwise end silently.
+    - name: Send detailed Slack notification on failure
+      timeout-minutes: 2
+      if: failure() || cancelled()
+      uses: rtCamp/action-slack-notify@33ca3be66c6f378fe1610fd1d5258632dbed5e58 # v2.4.0
+      env:
+        SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
+        SLACK_CHANNEL: '#jaeger-operations'
+        SLACK_COLOR: danger
+        SLACK_USERNAME: 'Jaeger CI Bot'
+        SLACK_ICON_EMOJI: ':warning:'
+        SLACK_TITLE: '🚨 OpenSearch Volume Expansion Failed'
+        SLACK_MESSAGE: |
+          *Repository:* ${{ github.repository }}
+          *Workflow:* ${{ github.workflow }}
+          *Run ID:* ${{ github.run_id }}
+          *Status:* ${{ job.status }}
+          *Trigger:* ${{ github.event_name }}
+          *Actor:* ${{ github.actor }}
+
+          <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|🔗 View Failed Run>
+        SLACK_FOOTER: 'Jaeger CI/CD Pipeline'

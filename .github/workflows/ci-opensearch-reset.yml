@@ -46,7 +46,11 @@ jobs:
     runs-on: ubuntu-latest
     # One short request per index, a Jaeger rollout of up to 10m and a trace check
     # of about 2m. The limit keeps a hung run from holding the concurrency group.
-    timeout-minutes: 45
+    # Every step has its own limit, and together they stay 4m under the job
+    # limit, so no stalled step can keep the failure notification from running.
+    # The reset step stops at 40m; the script starts no delete after 15m, so a
+    # slow run still restarts Jaeger inside the step limit.
+    timeout-minutes: 70
     env:
       # The inputs reach the script as data, never as part of a command line.
       RESET_OPERATION: ${{ inputs.operation }}
@@ -54,6 +58,7 @@ jobs:
 
     steps:
     - name: Checkout demo configuration
+      timeout-minutes: 2
       uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
       with:
         ref: ${{ github.sha }}
@@ -62,6 +67,7 @@ jobs:
     # A wrong or missing acknowledgment stops the run here, before the job
     # installs the OCI CLI or configures any cluster access.
     - name: Check the request before any cluster access
+      timeout-minutes: 1
       run: python3 scripts/demo/opensearch_reset.py "$RESET_OPERATION" --acknowledge "$RESET_ACKNOWLEDGMENT" --validate-only
 
     # Download and verify the OCI CLI before any step holds the OCI API key. pip
@@ -69,6 +75,7 @@ jobs:
     # from source except PyYAML, which has no wheel for the runner's Python
     # (docs/deployer-access.md).
     - name: Install the hash-verified OCI CLI
+      timeout-minutes: 8
       env:
         PIP_CONSTRAINT: ${{ github.workspace }}/scripts/demo/oci-cli-constraints.txt
       run: |
@@ -78,6 +85,7 @@ jobs:
     # kubeconfig runs the OCI CLI for a token, so every kubectl call needs it.
     # The action runs pip itself; with no index it cannot download anything here.
     - name: Configure kubectl with OKE
+      timeout-minutes: 2
       uses: oracle-actions/configure-kubectl-oke@77a733d79446dabe7bf0e58eb56197d33ce4dc58 # v1.5.0
       env:
         PIP_CONSTRAINT: ${{ github.workspace }}/scripts/demo/oci-cli-constraints.txt
@@ -92,6 +100,7 @@ jobs:
         enablePrivateEndpoint: false
 
     - name: Verify OCI CLI version
+      timeout-minutes: 1
       run: python scripts/demo/verify_oci_cli.py
 
     # Stop before any change when the credential lacks part of the reviewed role
@@ -107,7 +116,9 @@ jobs:
         OCI_CLI_REGION: ${{ secrets.OCI_CLI_REGION }}
       run: python scripts/demo/deployer_access.py check --self --identity manual
 
+    # Stop inside the job limit so the notification still runs.
     - name: List or reset the Jaeger trace indices
+      timeout-minutes: 40
       env:
         OCI_CLI_USER: ${{ secrets.OCI_CLI_USER }}
         OCI_CLI_TENANCY: ${{ secrets.OCI_CLI_TENANCY }}
@@ -115,3 +126,27 @@ jobs:
         OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_CLI_KEY_CONTENT }}
         OCI_CLI_REGION: ${{ secrets.OCI_CLI_REGION }}
       run: python3 scripts/demo/opensearch_reset.py "$RESET_OPERATION" --acknowledge "$RESET_ACKNOWLEDGMENT"
+
+    # A cancelled or timed-out job is not a failure() and would otherwise end silently.
+    - name: Send detailed Slack notification on failure
+      timeout-minutes: 2
+      if: failure() || cancelled()
+      uses: rtCamp/action-slack-notify@33ca3be66c6f378fe1610fd1d5258632dbed5e58 # v2.4.0
+      env:
+        SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
+        SLACK_CHANNEL: '#jaeger-operations'
+        SLACK_COLOR: danger
+        SLACK_USERNAME: 'Jaeger CI Bot'
+        SLACK_ICON_EMOJI: ':warning:'
+        SLACK_TITLE: '🚨 OpenSearch Trace Reset Failed'
+        SLACK_MESSAGE: |
+          *Repository:* ${{ github.repository }}
+          *Workflow:* ${{ github.workflow }}
+          *Run ID:* ${{ github.run_id }}
+          *Status:* ${{ job.status }}
+          *Operation:* ${{ inputs.operation }}
+          *Trigger:* ${{ github.event_name }}
+          *Actor:* ${{ github.actor }}
+
+          <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|🔗 View Failed Run>
+        SLACK_FOOTER: 'Jaeger CI/CD Pipeline'

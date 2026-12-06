@@ -20,6 +20,8 @@ SOURCE = (WORKFLOWS / 'demo-run-observer.yml').read_text()
 OBSERVER = yaml.safe_load(SOURCE)
 DEPLOY = (WORKFLOWS / 'ci-deploy-demo.yml').read_text()
 SMOKE = (WORKFLOWS / 'demo-smoke.yml').read_text()
+RESET = (WORKFLOWS / 'ci-opensearch-reset.yml').read_text()
+EXPAND = (WORKFLOWS / 'ci-opensearch-volume-expand.yml').read_text()
 JOB = OBSERVER['jobs']['observe']
 LOOKUP, SLACK = JOB['steps']
 UNSUCCESSFUL = ['cancelled', 'failure', 'timed_out', 'startup_failure']
@@ -60,17 +62,19 @@ class RunObserverTests(unittest.TestCase):
             output.write_text('')
             env = {'PATH': f'{stub.parent}:{os.environ["PATH"]}', 'GH_CALLS': str(temp / 'calls'),
                    'GITHUB_OUTPUT': str(output), 'RUNNER_TEMP': str(temp),
-                   'GITHUB_REPOSITORY': 'jaegertracing/jaeger-demo', 'RUN_ID': '123', 'RUN_ATTEMPT': '2'}
+                   'GITHUB_REPOSITORY': 'jaegertracing/jaeger-demo', 'RUN_ID': '123', 'RUN_ATTEMPT': '2',
+                   'GUARD_JOB': LOOKUP['env']['GUARD_JOB']}
             result = subprocess.run(['bash', '-eo', 'pipefail', '-c', LOOKUP['run']], env=env,
                                     capture_output=True, text=True, check=False)
             calls = (temp / 'calls').read_text().splitlines()
             return result, output.read_text(), calls
 
-    def test_observes_the_deploy_and_smoke_workflows_by_their_current_names(self):
+    def test_observes_the_deploy_smoke_and_maintenance_workflows_by_their_current_names(self):
         # PyYAML reads the key "on" as the boolean True.
         trigger = OBSERVER[True]
         self.assertEqual(['workflow_run'], list(trigger))
-        self.assertEqual([workflow_name(DEPLOY), workflow_name(SMOKE)], trigger['workflow_run']['workflows'])
+        self.assertEqual([workflow_name(text) for text in (DEPLOY, SMOKE, RESET, EXPAND)],
+                         trigger['workflow_run']['workflows'])
         self.assertEqual(['completed'], trigger['workflow_run']['types'])
         self.assertNotIn(workflow_name(SOURCE), trigger['workflow_run']['workflows'])
 
@@ -129,6 +133,37 @@ class RunObserverTests(unittest.TestCase):
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertEqual('notify=true\n', output)
                 self.assertEqual(['timeout 60', 'api repos/jaegertracing/jaeger-demo/actions/runs/123/attempts/2/jobs?per_page=100'], calls)
+
+    def test_a_maintenance_writer_that_never_started_is_reported_although_its_guard_ran(self):
+        guard = 'Require protected main branch'
+        cases = {
+            'approval rejected': {'jobs': [job(steps=3, conclusion='success', name=guard),
+                                           job(steps=0, conclusion='failure', name='writer')]},
+            'cancelled while waiting for approval': {'jobs': [job(steps=3, conclusion='success', name=guard),
+                                                             job(steps=0, name='writer')]},
+            'writer skipped after a failed guard': {'jobs': [job(steps=3, conclusion='failure', name=guard),
+                                                            job(steps=0, conclusion='skipped', name='writer')]},
+        }
+        for name, response in cases.items():
+            with self.subTest(case=name):
+                result, output, _ = self.run_lookup(json.dumps(response))
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual('notify=true\n', output)
+        # A writer that started reports itself, guard or not.
+        started = {'jobs': [job(steps=3, conclusion='success', name=guard), job(steps=9, conclusion='failure')]}
+        result, output, _ = self.run_lookup(json.dumps(started))
+        self.assertEqual('notify=false\n', output)
+
+    def test_the_excluded_guard_is_the_maintenance_workflows_guard_job(self):
+        self.assertEqual('Require protected main branch', LOOKUP['env']['GUARD_JOB'])
+        for text in (RESET, EXPAND):
+            jobs = yaml.safe_load(text)['jobs']
+            self.assertEqual(LOOKUP['env']['GUARD_JOB'], jobs['require-main']['name'])
+            # The guard has no notification of its own, which is why it is not counted.
+            self.assertNotIn('slack', str(jobs['require-main']).lower())
+        for text in (DEPLOY, SMOKE):
+            self.assertNotIn(LOOKUP['env']['GUARD_JOB'],
+                             [job_def.get('name') for job_def in yaml.safe_load(text)['jobs'].values()])
 
     def test_a_run_whose_job_started_reports_itself_and_is_not_reported_again(self):
         cases = {
