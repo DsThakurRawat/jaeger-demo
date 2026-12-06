@@ -51,13 +51,23 @@ TRACE_INDEX = re.compile(r"jaeger-main-jaeger-(?:" + "|".join(FAMILIES) + r")-[0
 ACKNOWLEDGMENT = "delete all Jaeger trace indices in " + NAMESPACE + "/" + POD
 # The service name verify_trace.check_trace writes its trace under.
 CHECK_SERVICE = "jaeger-demo-rollout-check"
+# Each cluster command stops after REQUEST_SECONDS, and the rollout wait after
+# RESTART_SECONDS plus a minute. No delete starts later than DELETE_START_LIMIT_SECONDS
+# after the run began, so the last delete, the two reads that check what is left
+# and a full Jaeger restart (AFTER_LAST_DELETE_SECONDS) end inside the workflow
+# step's limit, which scripts/demo/workflow_test.py checks against these values.
+REQUEST_SECONDS = 180
+RESTART_SECONDS = 600
+DELETE_START_LIMIT_SECONDS = 900
+AFTER_LAST_DELETE_SECONDS = 3 * REQUEST_SECONDS + REQUEST_SECONDS + RESTART_SECONDS + 60
+CLOCK = time.monotonic
 
 
 class Refused(Exception):
     """The request, or what the cluster holds, is outside what this reset may touch."""
 
 
-def run(args, limit=180):
+def run(args, limit=REQUEST_SECONDS):
     # The limit, in seconds, bounds one command, so a hung API server cannot hold the concurrency group.
     return subprocess.run(args, check=True, text=True, capture_output=True, timeout=limit)
 
@@ -123,11 +133,13 @@ def templates():
     return names(opensearch("GET", "_cat/templates/jaeger*?format=json&h=name"), "name")
 
 
-def delete_trace_indices(log=print, attempted=None):
+def delete_trace_indices(log=print, attempted=None, deadline=None):
     """Delete each daily Jaeger trace index by its exact name. Return (deleted, problems).
 
     Each name is added to `attempted` before its request is sent, so a caller can
     tell a refusal that changed nothing from a failure after a delete may have run.
+    No delete starts after `deadline` (a CLOCK value): the run stops with an error
+    instead, so the caller still has time to restart Jaeger.
     """
     attempted = [] if attempted is None else attempted
     targets, kept = inventory()
@@ -138,6 +150,9 @@ def delete_trace_indices(log=print, attempted=None):
     log("Keeping %d other index(es): %s" % (len(kept), ", ".join(kept) or "none"))
     log("Deleting %d Jaeger trace index(es)" % len(targets))
     for name in targets:
+        if deadline is not None and CLOCK() > deadline:
+            raise RuntimeError("Stopped before deleting %s to keep time for the Jaeger restart; %d of %d deleted. "
+                               "Dispatch the reset again to delete the rest" % (name, len(attempted), len(targets)))
         attempted.append(name)
         if opensearch("DELETE", name).get("acknowledged") is not True:
             raise RuntimeError("The engine did not acknowledge the deletion of " + name)
@@ -155,7 +170,7 @@ def delete_trace_indices(log=print, attempted=None):
     return targets, problems
 
 
-def restart_jaeger(seconds=600):
+def restart_jaeger(seconds=RESTART_SECONDS):
     """Jaeger writes its index templates at startup and caches the service names it has recorded."""
     workload = "deployment/" + JAEGER_DEPLOYMENT
     run(["kubectl", "-n", JAEGER_NAMESPACE, "rollout", "restart", workload])
@@ -221,6 +236,7 @@ def main(argv=None, env=None):
     parser.add_argument("--acknowledge", default="", help="For reset: the exact acknowledgment phrase")
     parser.add_argument("--validate-only", action="store_true", help="Check the request and stop before any cluster call")
     args = parser.parse_args(argv)
+    deadline = CLOCK() + DELETE_START_LIMIT_SECONDS
     try:
         validate_request(args.operation, args.acknowledge, env)
         if args.validate_only:
@@ -237,7 +253,7 @@ def main(argv=None, env=None):
             return 0
         attempted = []
         try:
-            deleted, problems = delete_trace_indices(attempted=attempted)
+            deleted, problems = delete_trace_indices(attempted=attempted, deadline=deadline)
         except Exception:
             if attempted:
                 restart_after_partial_reset()

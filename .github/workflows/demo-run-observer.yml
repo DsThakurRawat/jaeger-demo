@@ -3,11 +3,11 @@
 
 name: Demo run observer
 
-# The deploy and smoke workflows report a failure from a step inside the job
-# that failed. A run that ends before any job reaches a runner executes no
-# steps, so nothing reports it: a run cancelled while it waits for environment
-# approval, a pending run replaced in its concurrency group, or a run that
-# fails at startup. This workflow reports those runs and no others.
+# The deploy, smoke, trace reset and volume expansion workflows report a
+# failure from a step inside the job that failed. A run that ends before any
+# job reaches a runner executes no steps, so nothing reports it: a run
+# cancelled while it waits for environment approval, a pending run replaced in
+# its concurrency group, or a run that fails at startup. This workflow reports those runs and no others.
 #
 # It checks out no code and receives only the observed run's metadata.
 on:
@@ -15,6 +15,8 @@ on:
     workflows:
     - Deploy Jaeger Demo to OKE
     - Demo smoke check
+    - Reset OTel Demo OpenSearch Trace Data
+    - Expand OTel Demo OpenSearch Volume
     types: [completed]
 
 permissions: {}
@@ -34,20 +36,24 @@ jobs:
     # A job that reached a runner has steps. A job that was skipped, or was
     # cancelled while still pending, has none. started_at is set in both cases,
     # so it does not tell them apart. A run whose job did start reports itself,
-    # which is why this workflow stays silent for it. If the lookup fails, times
-    # out or returns anything but a list of jobs, the run is reported anyway. The
-    # lookup is limited to 60 seconds so that a stalled API leaves time to post.
+    # which is why this workflow stays silent for it. The maintenance workflows'
+    # main-branch guard is not counted: it runs before the writer waits for
+    # approval and has no notification, so a rejected or cancelled writer leaves
+    # only the guard with steps. If the lookup fails, times out or returns
+    # anything but a list of jobs, the run is reported anyway. The lookup is
+    # limited to 60 seconds so that a stalled API leaves time to post.
     - name: Check whether a job of the observed run started
       id: observed
       env:
         GH_TOKEN: ${{ github.token }}
         RUN_ID: ${{ github.event.workflow_run.id }}
         RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        GUARD_JOB: Require protected main branch
       run: |
         jobs="${RUNNER_TEMP:-/tmp}/observed-jobs.json"
         notify=true
         count='if (.jobs | type) == "array" and all(.jobs[]; type == "object" and ((.steps // []) | type) == "array")
-          then [.jobs[] | select((.steps // []) | length > 0)] | length
+          then [.jobs[] | select(.name != env.GUARD_JOB and ((.steps // []) | length > 0))] | length
           else error("unexpected job list") end'
         if timeout 60 gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" > "$jobs" &&
            started=$(jq "$count" "$jobs") &&
